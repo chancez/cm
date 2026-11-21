@@ -2,6 +2,8 @@ package e2e
 
 import (
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,6 +68,20 @@ func TestLocationComesFromTheShellsOwnHooks(t *testing.T) {
 
 	// And the frame closes when the command ends, which is the half that makes the stack a location rather
 	// than a growing list.
+	//
+	// Signalled only once the command's own group holds the terminal. zsh reports the frame from preexec,
+	// before it forks, so a SIGINT sent on the frame alone can reach the shell's group instead: reproduced
+	// 1 run in 15 under load, with sleep in the foreground and the frame open for its full 30s. A ctrl-c
+	// typed that early does the same, so this is the test's ordering rather than cm's.
+	shell := e.sessionDetail(t, "loc").ShellPID
+	e.waitFor("the command to hold the terminal", 20*time.Second, func() bool {
+		out, err := exec.Command("ps", "-o", "tpgid=", "-p", strconv.Itoa(shell)).Output()
+		if err != nil {
+			return false
+		}
+		tpgid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		return err == nil && tpgid > 0 && tpgid != shell
+	})
 	e.mustRun("signal", "loc", "int")
 	e.waitFor("the location to empty when the command returned", 20*time.Second, func() bool {
 		s, ok := e.session("loc")

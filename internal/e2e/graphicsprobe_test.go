@@ -195,7 +195,9 @@ func TestAnImageDrawnLiveSkipsATerminalThatCannotDrawIt(t *testing.T) {
 
 	// Typed into the leader, which is what running icat is.
 	const marker = "IMAGE-DONE"
-	drawing.typeLine("cat " + cmdPath + `; printf '\r\n` + marker + `\r\n'`)
+	// Printed in two halves, so the echo of the typed line does not contain it: waiting on the whole marker
+	// matched the echo, before the image had been sent, about one run in three.
+	drawing.typeLine("cat " + cmdPath + `; printf '\r\nIMAGE-%s\r\n' DONE`)
 	waitForOnPty(t, drawing, marker)
 	waitForOnPty(t, quiet, marker)
 	// The marker arrives after the image in the same stream, so both clients have been sent everything by
@@ -247,7 +249,9 @@ func TestAFollowerStillReceivesImages(t *testing.T) {
 	e.waitFor("the follower to attach", 15*time.Second, func() bool {
 		return e.sessionDetail(t, "gfxfollow").Clients == 2
 	})
-	drawing.typeLine("cat " + cmdPath + "; printf '\r\nFOLLOW-DONE\r\n'")
+	// Printed in pieces, so the wait is for the command's output rather than the shell's echo of the line,
+	// which arrives before the image does.
+	drawing.typeLine("cat " + cmdPath + "; printf '\r\nFOLLOW-%s\r\n' DONE")
 	waitForOnPty(t, drawing, "FOLLOW-DONE")
 
 	if stream := <-got; !strings.Contains(stream, payload) {
@@ -295,7 +299,9 @@ func TestImagesSurviveAReconnect(t *testing.T) {
 	})
 
 	// An image drawn after the reconnect, on the connection whose Open is the thing under test.
-	c.typeLine("cat " + cmdPath + `; printf '\r\nRECONNECT-DONE\r\n'`)
+	// Printed in pieces, so the wait is for the command's output rather than the shell's echo of the line,
+	// which arrives before the image does: waiting on the echo failed about 2 runs in 25.
+	c.typeLine("cat " + cmdPath + `; printf '\r\nRECONNECT-%s\r\n' DONE`)
 	waitForOnPty(t, c, "RECONNECT-DONE")
 
 	if got := c.output(); !strings.Contains(got, payload) {
