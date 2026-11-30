@@ -614,8 +614,40 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 	starter := &serverStarter{start: opts.StartServer, stopped: opts.ServerStopped}
 
 	var outage outageState
+	// Reads the terminal while the loop has no connection, so the detach key still works. See outageInput.
+	outageKeys := &outageInput{in: in, detach: opts.detachKeySet()}
+	// leaveOutage ends an attachment detached during an outage. The notice goes with it, so the shell does
+	// not inherit a row of inverse video.
+	leaveOutage := func() (Result, error) {
+		notice.clear()
+		log.Info("detached while waiting for the server", "waited", outage.waited().Round(100*time.Millisecond))
+		result.Detached = true
+		return result, nil
+	}
+	// waitOutage sleeps before the next attempt, reporting a detach or a cancellation.
+	waitOutage := func() (detached bool, err error) {
+		detached = outageKeys.during(ctx, func(ctx context.Context) { err = outage.sleep(ctx) })
+		return detached, err
+	}
 	for {
-		conn, cl, err := opts.connect(ctx)
+		var (
+			conn transport.Conn
+			cl   serverv1.ServerClient
+			err  error
+		)
+		dial := func(ctx context.Context) { conn, cl, err = opts.connect(ctx) }
+		if outage.waited() > 0 {
+			// Read during the dial too, which is what a dead remote needs: one attempt can take as long as
+			// ssh takes to give up connecting, and a detach key read only between attempts would wait that long.
+			if outageKeys.during(ctx, dial) {
+				if err == nil {
+					conn.Close()
+				}
+				return leaveOutage()
+			}
+		} else {
+			dial(ctx)
+		}
 		if err != nil {
 			// A first attempt that cannot reach the server is a hard failure: there is no session on
 			// screen to preserve and no reason to think one is coming. Once connected, the same error
@@ -626,7 +658,9 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			outage.begin(err, resumeFromValue(resumeFrom), len(pending))
 			outage.report(log)
 			notice.update(outage.waited(), starter.attempt(ctx, outage.waited(), time.Now()))
-			if waitErr := outage.sleep(ctx); waitErr != nil {
+			if detached, waitErr := waitOutage(); detached {
+				return leaveOutage()
+			} else if waitErr != nil {
 				return result, waitErr
 			}
 			continue
@@ -635,6 +669,8 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 		// Reached the server, so any outage is over. Logged only if it was reported, which keeps an
 		// ordinary restart silent on both sides rather than announcing a recovery nobody was told about.
 		outage.end(log)
+		// What was typed during the outage goes to this attachment, ahead of anything read from here on.
+		outageKeys.release()
 		// A notice that was on screen overwrote the session's bottom row, and cm's terminal model is the
 		// only thing that knows what was there. Erasing it alone would leave a blank row where a prompt or
 		// a status line belongs, so the position is dropped and the attachment repaints, which is the same
@@ -755,7 +791,9 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			outage.begin(err, resumeFromValue(resumeFrom), len(pending))
 			outage.report(log)
 			notice.update(outage.waited(), starter.attempt(ctx, outage.waited(), time.Now()))
-			if waitErr := outage.sleep(ctx); waitErr != nil {
+			if detached, waitErr := waitOutage(); detached {
+				return leaveOutage()
+			} else if waitErr != nil {
 				return result, waitErr
 			}
 		}
@@ -1534,7 +1572,7 @@ func runSession(
 				}
 			}
 
-		case data, ok := <-in.data:
+		case data, ok := <-in.next():
 			if !ok {
 				// Input ended. When stdin is a terminal that means the window is gone, and
 				// leaving is right: an owning client disconnecting without detaching is what

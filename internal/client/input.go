@@ -33,6 +33,8 @@ type terminalInput struct {
 	// waiting on.
 	data chan []byte
 	errs chan error
+	// replay holds what was read during an outage, delivered ahead of data. See unread.
+	replay chan []byte
 
 	// tty is what to read. Nil in a test that feeds the channels directly, which is also what makes
 	// suspend and resume no-ops there.
@@ -52,9 +54,10 @@ func newTerminalInput(tty *TTY) (*terminalInput, error) {
 	in := &terminalInput{
 		// Buffered so a burst of keystrokes, or a paste, does not block the reader while the loop is busy
 		// writing to the terminal.
-		data: make(chan []byte, 16),
-		errs: make(chan error, 1),
-		tty:  tty,
+		data:   make(chan []byte, 16),
+		errs:   make(chan error, 1),
+		replay: make(chan []byte, 1),
+		tty:    tty,
 	}
 	if err := in.resume(); err != nil {
 		return nil, err
@@ -69,12 +72,43 @@ func newTerminalInput(tty *TTY) (*terminalInput, error) {
 // input would mean a nil check at every one of those selects instead. resume and suspend are both no-ops
 // on it, since a nil tty is already the "no reader" case they handle.
 func newIdleInput() *terminalInput {
-	return &terminalInput{data: make(chan []byte), errs: make(chan error, 1)}
+	return &terminalInput{data: make(chan []byte), errs: make(chan error, 1), replay: make(chan []byte, 1)}
 }
 
 // newTestInput wraps channels a test writes to directly, with no reader behind them.
 func newTestInput(data chan []byte, errs chan error) *terminalInput {
-	return &terminalInput{data: data, errs: errs}
+	return &terminalInput{data: data, errs: errs, replay: make(chan []byte, 1)}
+}
+
+// next is the channel to receive the next read from: anything handed back by unread first, then the
+// terminal.
+//
+// A method called in each select rather than a merged channel, so nothing is received until a case is
+// chosen: a channel only inspected here loses no read when another case wins.
+func (in *terminalInput) next() <-chan []byte {
+	if len(in.replay) > 0 {
+		return in.replay
+	}
+	return in.data
+}
+
+// unread hands back input that was read with no connection to deliver it to, so the next attachment
+// handles it exactly as a keystroke read while connected: probe replies taken out, the prefix key opening
+// the overlay. Sending it straight to the session instead would type those into the shell.
+//
+// One chunk, merged with any not yet consumed. Concatenating reads is safe because input already arrives
+// in arbitrary pieces, and it keeps the queue bounded at one slot however many outages pass before an
+// attachment drains it.
+func (in *terminalInput) unread(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	select {
+	case old := <-in.replay:
+		p = append(old, p...)
+	default:
+	}
+	in.replay <- p
 }
 
 // suspend stops reading and waits for the reader to be gone.

@@ -295,7 +295,7 @@ func waitShelved(
 		case <-winch:
 			fetch()
 			paint()
-		case data, ok := <-in.data:
+		case data, ok := <-in.next():
 			if !ok {
 				// The window is gone, as for an attached client.
 				return shelvedDetach, nil

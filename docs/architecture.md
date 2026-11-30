@@ -68,8 +68,8 @@ adopt them.
 ### A client retries forever, and why the bound had to go
 
 Reconnecting is unbounded: a client that has once reached the server keeps trying until it is
-cancelled. Cancellation is `ctx`, which the closing window delivers, so nothing waits against the
-user's wishes.
+cancelled or detached. Cancellation is `ctx`, which the closing window delivers, and the detach key
+works throughout the outage, so nothing waits against the user's wishes.
 
 There used to be a 30s budget, and it killed live sessions. The bug was not the length but where the
 clock started: the deadline was armed on a client's *first* failure and never rearmed after a
@@ -93,6 +93,11 @@ Two consequences of never giving up:
 
 - **Backoff.** After `reconnectQuietPeriod` the retry interval goes from 100ms to 1s, so a server that
   is gone for good is not dialled ten times a second for the life of the window.
+- **Input is read during the outage.** It was not, so the detach key queued behind a server that was
+  not coming back: a window on a remote host that had shut down could only be closed or killed.
+  `outageInput` reads the terminal during the sleep and the dial both, since a dial to a dead host lasts
+  as long as ssh takes to give up connecting. Everything else read is handed back to the next attachment as reads,
+  not sent as typing, so a probe reply or the prefix key is still handled as one.
 - **Logging on a delay.** A reconnect used to be logged every time, which with twenty sessions meant
   twenty lines per restart saying nothing had gone wrong, and that noise is what hid the real outages.
   Nothing is logged for the first 3 seconds, which covers an ordinary 450ms restart entirely. Past that
