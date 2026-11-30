@@ -166,6 +166,17 @@ the ID the identity, so a name is nothing *but* a display name. Renaming is `cm 
 session can have several names, and `cm switch` points a terminal window at another session. See
 `docs/architecture.md`.
 
+**The overlay during an outage.** While a client waits for its server only the detach key works; the prefix
+key is held and opens the overlay after the reconnect. A reduced overlay could open during the outage itself:
+detach, help, and the session's name, ID and host, which the client knows without asking. `cm info` cannot
+stand in, since against a dead remote it waits out ssh's `ConnectTimeout` and fails. Every other action needs
+a connection or a live session and would say "not connected".
+
+Cost: an outage mode in the overlay, and `outageInput` feeding it rather than only scanning for the detach
+key. The overlay holds no connection already, so it mostly needs its server-backed actions refused. Two
+details: it paints over the outage notice's row and repaints the notice on close, and any row it covers forces
+the fresh repaint on reconnect that the notice already forces. A server returning while it is open closes it.
+
 ## Driving sessions programmatically
 
 The part of cm that gets used from scripts and agents, and where the last few real bugs were.
