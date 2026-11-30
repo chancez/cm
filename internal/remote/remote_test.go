@@ -88,8 +88,8 @@ func TestStringRoundTrips(t *testing.T) {
 // The whole argv, because every option in it is there for a failure it prevents and dropping one would
 // still connect on a good day: no pty so the line discipline cannot rewrite the protocol's newlines, no
 // escape character so a "\n~." inside a message cannot kill the link, BatchMode so a passphrase prompt
-// cannot land on a terminal a client is painting, and keepalives so a dropped link is an error rather than
-// a hang.
+// cannot land on a terminal a client is painting, keepalives so a dropped link is an error rather than
+// a hang, and a connect timeout so a host that is down fails one attempt rather than holding it.
 func TestProxyCommand(t *testing.T) {
 	want := []string{
 		"-T",
@@ -97,6 +97,7 @@ func TestProxyCommand(t *testing.T) {
 		"-o", "BatchMode=yes",
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
 		"chancez@work",
 		"--", "cm", "server", "proxy",
 	}
@@ -121,6 +122,7 @@ func TestProxyCommandWithEverything(t *testing.T) {
 		"-o", "BatchMode=yes",
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
 		"-p", "2222",
 		"work",
 		"--", "/usr/local/bin/cm", "server", "proxy", "--start",
@@ -219,6 +221,7 @@ func TestProxyCommandHonorsAConfiguredCommand(t *testing.T) {
 		"-o", "BatchMode=yes",
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
 		"work",
 		"--", "cm", "server", "proxy",
 	}

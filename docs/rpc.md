@@ -314,14 +314,17 @@ that are merely slow, which is the failure being avoided.
 A completion never asks the remote to *start* a server. Completing a name is a question, and starting a
 server is not part of asking it.
 
-Four ssh options are passed because each prevents something that would otherwise be rare and
+Five ssh options are passed because each prevents something that would otherwise be rare and
 baffling rather than a clean failure. `-T`, because `RequestTTY` in a user's config overrides ssh's
 no-pty default and a pty's line discipline rewrites `\n` as `\r\n`, corrupting every message. `-e none`,
 because ssh acts on `~` after a newline and this stream is arbitrary binary, so a message containing
 `\n~.` would kill the link from inside. `BatchMode=yes`, because a passphrase prompt reads and writes
 `/dev/tty` directly, bypassing the pipes and landing on the terminal an attached client is painting.
-And `ServerAliveInterval`, so a link dropped by a NAT or a sleeping laptop is an error rather than a
-hang in an attachment that looks live and answers nothing.
+`ServerAliveInterval`, so a link dropped by a NAT or a sleeping laptop is an error rather than a
+hang in an attachment that looks live and answers nothing. And `ConnectTimeout=10`, so a host that is
+down fails one attempt quickly while the reconnect loop keeps retrying: measured against a blackholed
+address, 75.07s without it (darwin's TCP timeout, cut to 30s by the proxy's banner timeout) and 10.06s
+with it.
 
 The child's stderr is captured rather than inherited or discarded, and both alternatives have incidents
 behind them: an inherited stderr is a second writer to a terminal cm owns, and a discarded one made every

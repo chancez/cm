@@ -252,6 +252,12 @@ func (t Target) ProxyCommand(d Dialing) (string, []string) {
 		// and the client's reconnect loop takes over, which is the behavior a server restart already has.
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
+		// So a host that is down fails one attempt quickly rather than ending the retrying. A powered-off
+		// host drops the SYN, and the kernel's own connect timeout is 75s on darwin, cut to 30s here only by
+		// the proxy's banner timeout. Measured against a blackholed address: 75.07s without, 10.06s with.
+		// The client's reconnect loop still retries without limit, so the host coming back is noticed
+		// within about 11s rather than 31s.
+		"-o", "ConnectTimeout=10",
 	)
 	// One shared connection per target, reused by every cm command and kept for a while after the last one.
 	// Every cm command against a remote is an ssh, so without this each pays a fresh connection: 120 to
