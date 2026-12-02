@@ -311,3 +311,113 @@ func TestSplitRef(t *testing.T) {
 		}
 	}
 }
+
+// A connection that needs an agent asks the proxy to name it, through env(1) so a proxy predating the
+// variable ignores it, and gets a master of its own when a key is given. The whole argv, since where the
+// env lands relative to the -- is the part that can be wrong: before it, ssh reads it as a hostname.
+func TestProxyCommandForAnAgent(t *testing.T) {
+	target, err := Parse("ssh://work")
+	if err != nil {
+		t.Fatalf("Parse() error = %v, want nil", err)
+	}
+	_, args := target.ProxyCommand(Dialing{
+		ControlDir:     "/tmp/cmtest",
+		ControlPersist: DefaultControlPersist,
+		ControlKey:     "forwardagent yes",
+		ReportAgent:    true,
+	})
+	want := []string{
+		"-T",
+		"-e", "none",
+		"-o", "BatchMode=yes",
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
+		"-o", "ControlMaster=auto",
+		"-o", "ControlPath=" + target.controlPath("/tmp/cmtest", "forwardagent yes"),
+		"-o", "ControlPersist=60",
+		"work",
+		"--", "env", "CM_REPORT_AGENT=1", "cm", "server", "proxy",
+	}
+	if !reflect.DeepEqual(args, want) {
+		t.Errorf("args =\n%q\nwant\n%q", args, want)
+	}
+}
+
+// A key is a different master, which is the whole point: a master opened under one ssh configuration must
+// not be reused under another, or a ForwardAgent added later never takes effect.
+func TestControlKeyDistinguishesMasters(t *testing.T) {
+	target := Target{Host: "work"}
+	plain := target.ControlPath("/tmp/cmtest")
+	yes := target.controlPath("/tmp/cmtest", "forwardagent yes")
+	no := target.controlPath("/tmp/cmtest", "forwardagent no")
+	if plain == yes || plain == no || yes == no {
+		t.Errorf("control paths collide: plain %q, yes %q, no %q", plain, yes, no)
+	}
+	// And no key is the path a connection already had, so existing masters are still found.
+	if got := target.controlPath("/tmp/cmtest", ""); got != plain {
+		t.Errorf("controlPath(dir, \"\") = %q, want %q", got, plain)
+	}
+}
+
+// A dedicated connection refuses every master, the user's own included, which a missing ControlDir does not.
+func TestProxyCommandDedicated(t *testing.T) {
+	target := Target{Host: "work"}
+	_, args := target.ProxyCommand(Dialing{
+		ControlDir:     "/tmp/cmtest",
+		ControlPersist: DefaultControlPersist,
+		Dedicated:      true,
+	})
+	want := []string{
+		"-T",
+		"-e", "none",
+		"-o", "BatchMode=yes",
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
+		"-o", "ControlPath=none",
+		"work",
+		"--", "cm", "server", "proxy",
+	}
+	if !reflect.DeepEqual(args, want) {
+		t.Errorf("args =\n%q\nwant\n%q", args, want)
+	}
+}
+
+func TestConfigCommand(t *testing.T) {
+	tests := []struct {
+		name     string
+		target   Target
+		command  []string
+		wantName string
+		wantArgs []string
+		wantOK   bool
+	}{
+		{
+			name:     "plain ssh",
+			target:   Target{User: "chancez", Host: "work", Port: 2222},
+			wantName: "ssh",
+			wantArgs: []string{"-G", "-p", "2222", "chancez@work"},
+			wantOK:   true,
+		},
+		{
+			name:     "ssh with its own options",
+			target:   Target{Host: "work"},
+			command:  []string{"/usr/bin/ssh", "-F", "/tmp/cfg"},
+			wantName: "/usr/bin/ssh",
+			wantArgs: []string{"-F", "/tmp/cfg", "-G", "work"},
+			wantOK:   true,
+		},
+		// Not asked, because `kitten ssh -G` may connect rather than print.
+		{name: "a wrapper", target: Target{Host: "work"}, command: []string{"kitten", "ssh"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, args, ok := tt.target.ConfigCommand(Dialing{Command: tt.command})
+			if name != tt.wantName || !reflect.DeepEqual(args, tt.wantArgs) || ok != tt.wantOK {
+				t.Errorf("ConfigCommand() = %q, %q, %v, want %q, %q, %v",
+					name, args, ok, tt.wantName, tt.wantArgs, tt.wantOK)
+			}
+		})
+	}
+}

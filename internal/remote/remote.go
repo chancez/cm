@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -170,10 +171,20 @@ const DefaultControlPersist = 60 * time.Second
 // fit: 68 bytes, measured. The hash covers everything that decides which connection this is, so two
 // targets differing only in port do not share one.
 func (t Target) ControlPath(dir string) string {
+	return t.controlPath(dir, "")
+}
+
+// controlPath is ControlPath for a connection that is distinguished by more than its target. See
+// Dialing.ControlKey. An empty key is the plain target's path, so a key is only ever added.
+func (t Target) controlPath(dir, key string) string {
 	if dir == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", t.User, t.Host, t.Port)))
+	in := fmt.Sprintf("%s\x00%s\x00%d", t.User, t.Host, t.Port)
+	if key != "" {
+		in += "\x00" + key
+	}
+	sum := sha256.Sum256([]byte(in))
 	path := filepath.Join(dir, "ssh-"+hex.EncodeToString(sum[:4]))
 	// Checked rather than assumed, because a deep TMPDIR can still overflow it and the failure would be an
 	// opaque EINVAL from ssh rather than anything naming a length. paths.MaxSocketPathLen holds the limit.
@@ -182,6 +193,11 @@ func (t Target) ControlPath(dir string) string {
 	}
 	return path
 }
+
+// ReportAgentEnv asks `cm server proxy` to name its forwarded agent in its banner. It is the variable for
+// the proxy's --report-agent flag, and a variable rather than the flag so that a proxy predating it ignores
+// it rather than refusing the connection. See transport.Proxy.Agent.
+var ReportAgentEnv = paths.Env("REPORT_AGENT")
 
 // Dialing is how cm reaches a remote, as distinct from which remote it is.
 type Dialing struct {
@@ -209,6 +225,31 @@ type Dialing struct {
 	// Start asks the remote to bring a server up if none is running. See `cm server proxy` for why that is
 	// the caller's decision rather than something the far end always does.
 	Start bool
+
+	// ControlKey keeps a shared connection apart from others to the same target, for a connection whose
+	// usefulness depends on how it was opened and not only on where it goes.
+	//
+	// The case is agent forwarding, and the reason is how ssh multiplexing behaves rather than how it is
+	// documented. A session through a master is forwarded the agent if and only if the *master* was opened
+	// with ForwardAgent, and it is the master's agent that is forwarded. Measured with OpenSSH 10.5 against
+	// a Linux host: a master opened with ForwardAgent=no gives a session asking for yes no SSH_AUTH_SOCK at
+	// all, and a master opened with yes gives one to a session asking for no. So a master opened before the
+	// user added ForwardAgent to their config never forwards, however long it lives, and an attached client
+	// keeps it alive past ControlPersist indefinitely: one master for a host had been up eight hours when the
+	// config changed, and every session on that host was still without an agent.
+	//
+	// So a caller that needs the agent passes what the connection's forwarding depends on, and a change to
+	// any of it is a different master rather than a stale one. Empty for the plain target's path.
+	ControlKey string
+	// Dedicated is a connection of its own, never shared with another command and never offered to one.
+	//
+	// The fallback for a caller that needs a fresh decision and cannot compute a ControlKey. Explicit rather
+	// than the absence of a ControlDir, because without ControlPath=none the user's own config may still
+	// multiplex this through a master of theirs, which has the same problem as a stale master of cm's.
+	// Costs a full connection: 0.26 to 0.32s against 0.01s through a master, to a host on the same LAN.
+	Dedicated bool
+	// ReportAgent asks the proxy to name the agent forwarded for this connection. See ReportAgentEnv.
+	ReportAgent bool
 }
 
 // program returns the command to run and any arguments that belong to it.
@@ -217,6 +258,24 @@ func (d Dialing) program() (string, []string) {
 		return Scheme, nil
 	}
 	return d.Command[0], d.Command[1:]
+}
+
+// ConfigCommand returns the program and arguments that print the ssh configuration this target resolves
+// to, `ssh -G`, which reads config files and touches no network.
+//
+// For a ControlKey: the configuration decides whether a connection forwards an agent, so a connection
+// opened under one configuration must not be reused under another. ok is false when the ssh command line
+// is not plain ssh, since `kitten ssh -G` or a wrapper may connect, prompt, or not know the flag.
+func (t Target) ConfigCommand(d Dialing) (name string, args []string, ok bool) {
+	name, args = d.program()
+	if filepath.Base(name) != Scheme {
+		return "", nil, false
+	}
+	args = append(slices.Clone(args), "-G")
+	if t.Port != 0 {
+		args = append(args, "-p", strconv.Itoa(t.Port))
+	}
+	return name, append(args, t.SSHHost()), true
 }
 
 // SSHHost is how ssh is told which host to reach, as user@host or bare host.
@@ -271,7 +330,9 @@ func (t Target) ProxyCommand(d Dialing) (string, []string) {
 	// rather than joining theirs. Deliberate: finding theirs means parsing their config or paying an `ssh -G`
 	// on every invocation, and a second master for one host costs a process, while guessing wrong costs
 	// correctness. Whoever wants only theirs can pass an empty controlDir.
-	if path := t.ControlPath(d.ControlDir); path != "" && d.ControlPersist > 0 {
+	if d.Dedicated {
+		args = append(args, "-o", "ControlPath=none")
+	} else if path := t.controlPath(d.ControlDir, d.ControlKey); path != "" && d.ControlPersist > 0 {
 		args = append(args,
 			"-o", "ControlMaster=auto",
 			"-o", "ControlPath="+path,
@@ -286,7 +347,13 @@ func (t Target) ProxyCommand(d Dialing) (string, []string) {
 	args = append(args, t.SSHHost())
 
 	// After a --, so a remote whose command needs no quoting cannot be read as more ssh options.
-	args = append(args, "--", t.command(), "server", "proxy")
+	args = append(args, "--")
+	if d.ReportAgent {
+		// Through env(1) rather than a shell assignment, because the remote command is run by the user's
+		// login shell, and `VAR=value cmd` is not a command in csh or in a fish older than 3.1.
+		args = append(args, "env", ReportAgentEnv+"=1")
+	}
+	args = append(args, t.command(), "server", "proxy")
 	if d.Start {
 		args = append(args, "--start")
 	}
