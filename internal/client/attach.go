@@ -105,7 +105,17 @@ func (o Options) Open(session string) *serverv1.Open {
 		// Questions handed to this client that it has not answered, so a reconnect does not lose them. Empty
 		// on a first attach, and empty from a caller that never received one. See pendingQueries.
 		OutstandingQueries: o.outstandingQueries(),
+		SshAgent:           o.sshAgent(),
+		RemoteClient:       o.RemoteClient,
 	}
+}
+
+// sshAgent is the agent this client offers, asked now because a reconnect may have a new one.
+func (o Options) sshAgent() string {
+	if o.SSHAgent == nil {
+		return ""
+	}
+	return o.SSHAgent()
 }
 
 // Options configures an attachment.
@@ -238,6 +248,16 @@ type Options struct {
 	// ConfigPath is the config file this client resolved, reported to the server so `cm doctor` can name a
 	// client that reads a different one from the shell running it. Empty reports nothing.
 	ConfigPath string
+
+	// SSHAgent reports the ssh agent this client offers the session, as a socket path on the server's
+	// machine, or empty for none. Nil offers none.
+	//
+	// A function because the answer can change between Opens: a remote client's agent is the socket sshd
+	// made for the current connection, so every reconnect has a new one, and it is known only once the dial
+	// has completed. See serverv1.Open.ssh_agent.
+	SSHAgent func() string
+	// RemoteClient says this client is on another machine than the server. See serverv1.Open.remote_client.
+	RemoteClient bool
 
 	// Output, when set, receives the session's bytes instead of the terminal.
 	//

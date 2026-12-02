@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -79,6 +80,15 @@ type remoteDialer struct {
 	// a report describing a server, and a request to stop one.
 	noStart    bool
 	haveDialed bool
+
+	// forAgent asks for a connection that forwards this machine's agent as the user's ssh config says it
+	// should now, and for the proxy to report where it landed. Set for an interactive attachment, which is
+	// what drives a session and so what the session's agent follows. See remote.Dialing.ControlKey.
+	forAgent bool
+	// agent is the forwarded agent's path on the far end, as the last connection's proxy reported it.
+	agent string
+	// sshConfig runs `ssh -G` for a ControlKey. Nil runs it for real; a test supplies one.
+	sshConfig func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 // Dial opens a connection, starting a server on the far end only on the first attempt.
@@ -86,14 +96,82 @@ func (d *remoteDialer) Dial(ctx context.Context) (transport.Conn, serverv1.Serve
 	start := !d.noStart && !d.haveDialed
 	d.haveDialed = true
 
-	name, args := d.target.ProxyCommand(remote.Dialing{
+	name, args := d.target.ProxyCommand(d.dialing(ctx, start))
+	conn, cl, p, err := transport.DialServerVia(ctx, name, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	d.agent = p.Agent
+	return conn, cl, nil
+}
+
+// dialing describes one connection: shared as usual, or for an attachment, shared only with connections
+// whose agent forwarding was decided the same way.
+func (d *remoteDialer) dialing(ctx context.Context, start bool) remote.Dialing {
+	dl := remote.Dialing{
 		Command:        d.command,
 		ControlDir:     d.controlDir,
 		ControlPersist: d.persist,
 		Start:          start,
-	})
-	conn, cl, _, err := transport.DialServerVia(ctx, name, args...)
-	return conn, cl, err
+	}
+	if !d.forAgent {
+		return dl
+	}
+	key, forwards, ok := d.agentKey(ctx, dl)
+	switch {
+	case !ok:
+		// No configuration to key on, so a fresh connection is the only one known to have been opened
+		// under the current one.
+		dl.Dedicated = true
+		dl.ReportAgent = true
+	case forwards && (dl.ControlDir == "" || dl.ControlPersist <= 0):
+		// cm shares nothing here, which leaves the user's own config free to put this through a master of
+		// theirs, and that one can be just as stale as one of cm's.
+		dl.Dedicated = true
+		dl.ReportAgent = true
+	case forwards:
+		dl.ControlKey = key
+		dl.ReportAgent = true
+	}
+	// And a configuration that forwards nothing needs no master of its own: there is no agent for a stale
+	// master to be missing, so the shared one is as good as any.
+	return dl
+}
+
+// agentKey is what agent forwarding on a connection to this target depends on: the ssh configuration as
+// ssh resolves it, and the agent socket this process would forward. Both, because a master forwards the
+// agent its own process had, so a master opened from a shell whose SSH_AUTH_SOCK has since changed
+// forwards the old one.
+//
+// forwards is false when the configuration says ForwardAgent no, which is ssh's default. ok is false when
+// the configuration cannot be read, including for an ssh command line that is not plain ssh.
+func (d *remoteDialer) agentKey(ctx context.Context, dl remote.Dialing) (key string, forwards, ok bool) {
+	name, args, ok := d.target.ConfigCommand(dl)
+	if !ok {
+		return "", false, false
+	}
+	run := d.sshConfig
+	if run == nil {
+		run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).Output()
+		}
+	}
+	out, err := run(ctx, name, args...)
+	if err != nil {
+		return "", false, false
+	}
+	return string(out) + "\x00" + os.Getenv("SSH_AUTH_SOCK"), sshForwardsAgent(out), true
+}
+
+// sshForwardsAgent reads `ssh -G` output for whether a connection forwards an agent. Anything but no is
+// a yes: the value may also be a socket path or an environment variable naming one.
+func sshForwardsAgent(config []byte) bool {
+	for line := range strings.Lines(string(config)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "forwardagent "); ok {
+			return v != "no"
+		}
+	}
+	return false
 }
 
 // StartServer brings a server up on the far end, for the client's recovery path.
@@ -238,6 +316,7 @@ func (g *globals) pointAtServer(opts *client.Options) error {
 	}
 
 	opts.Dial = d.Dial
+	opts.RemoteClient = true
 	return nil
 }
 
@@ -293,6 +372,12 @@ func clientHostname() string {
 // failure.
 func applyRemote(opts *client.Options, dialer *remoteDialer, environ, env []string, clientHost string) {
 	opts.Dial = dialer.Dial
+	// The agent this attachment offers is the one ssh forwarded for its connection, which only the far end
+	// can name: this process's own SSH_AUTH_SOCK is a socket on the wrong machine. Asked of the dialer on
+	// each Open, since every reconnect is a new connection with a new socket.
+	dialer.forAgent = !opts.ReadOnly
+	opts.SSHAgent = func() string { return dialer.agent }
+	opts.RemoteClient = true
 	// Replaces the local recovery, which spawns a server process here. There is nothing on this machine to
 	// recover: the server that matters is on the far end, and this asks it to come back.
 	opts.StartServer = dialer.StartServer

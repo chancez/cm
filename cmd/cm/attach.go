@@ -262,6 +262,8 @@ is kept, or ended per rebind_replaces, as 'cm rebind' leaves it.`,
 				// Recorded so a shell already running in this session can refresh values that
 				// describe the terminal, which may have been replaced since it started.
 				ClientEnv: sessionenv.Capture(os.Environ(), cfg.EnvMatcher()),
+				// This machine's agent, which is the session's machine unless applyRemote says otherwise.
+				SSHAgent:  func() string { return os.Getenv("SSH_AUTH_SOCK") },
 				Persist:   persist,
 				OnRestore: onRestore,
 				Tags:      sessionTags,

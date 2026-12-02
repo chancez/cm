@@ -1868,7 +1868,25 @@ type Open struct {
 	// detach key: a script's `cm run` inside a session is no nesting, and is still in that session's space.
 	// And a reference resolved by the server rather than an exported CM_SPACE, which every flag's CM_
 	// binding would read as --space, and which would go stale the moment the session moved.
-	SpaceFrom     string `protobuf:"bytes,31,opt,name=space_from,json=spaceFrom,proto3" json:"space_from,omitempty"`
+	SpaceFrom string `protobuf:"bytes,31,opt,name=space_from,json=spaceFrom,proto3" json:"space_from,omitempty"`
+	// The ssh agent this client offers the session, as a socket path on the *server's* machine. Empty for
+	// none.
+	//
+	// A local client sends its own SSH_AUTH_SOCK. A client on another machine sends the agent ssh forwarded
+	// for its connection, which only the far end can see and the proxy reports (transport.Proxy.Agent): its
+	// own SSH_AUTH_SOCK names a socket on a machine the session is not on.
+	//
+	// The server points the session's agent link at the agent of whichever client is driving the session,
+	// so a program already running inside follows the person at the keyboard: see internal/sshagent. Empty
+	// from an older client, which then offers no agent.
+	SshAgent string `protobuf:"bytes,32,opt,name=ssh_agent,json=sshAgent,proto3" json:"ssh_agent,omitempty"`
+	// This client is on another machine than the server.
+	//
+	// A session it creates is given SSH_AUTH_SOCK as its agent link, since no agent this client has locally
+	// is reachable from the session, and what it records for `cm get-env` names that link rather than a
+	// socket on the client's machine. False from an older client, whose remote session gets no agent, which
+	// is what it got before.
+	RemoteClient  bool `protobuf:"varint,33,opt,name=remote_client,json=remoteClient,proto3" json:"remote_client,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2104,6 +2122,20 @@ func (x *Open) GetSpaceFrom() string {
 		return x.SpaceFrom
 	}
 	return ""
+}
+
+func (x *Open) GetSshAgent() string {
+	if x != nil {
+		return x.SshAgent
+	}
+	return ""
+}
+
+func (x *Open) GetRemoteClient() bool {
+	if x != nil {
+		return x.RemoteClient
+	}
+	return false
 }
 
 // TerminalGraphics reports what this client's terminal answered about drawing images, after Open.
@@ -7271,7 +7303,7 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\x06resize\x18\x03 \x01(\v2\x14.cm.server.v1.ResizeH\x00R\x06resize\x12.\n" +
 	"\x06detach\x18\x04 \x01(\v2\x14.cm.server.v1.DetachH\x00R\x06detach\x12M\n" +
 	"\x11terminal_graphics\x18\x05 \x01(\v2\x1e.cm.server.v1.TerminalGraphicsH\x00R\x10terminalGraphicsB\a\n" +
-	"\x05event\"\xfa\b\n" +
+	"\x05event\"\xbc\t\n" +
 	"\x04Open\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\rR\x04rows\x12\x12\n" +
@@ -7308,7 +7340,9 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\fcwd_explicit\x18\x1d \x01(\bR\vcwdExplicit\x12\x14\n" +
 	"\x05space\x18\x1e \x01(\tR\x05space\x12\x1d\n" +
 	"\n" +
-	"space_from\x18\x1f \x01(\tR\tspaceFrom\x1a<\n" +
+	"space_from\x18\x1f \x01(\tR\tspaceFrom\x12\x1b\n" +
+	"\tssh_agent\x18  \x01(\tR\bsshAgent\x12#\n" +
+	"\rremote_client\x18! \x01(\bR\fremoteClient\x1a<\n" +
 	"\x0eClientEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +

@@ -695,6 +695,26 @@ message Open {
   // And a reference resolved by the server rather than an exported CM_SPACE, which every flag's CM_
   // binding would read as --space, and which would go stale the moment the session moved.
   string space_from = 31;
+
+  // The ssh agent this client offers the session, as a socket path on the *server's* machine. Empty for
+  // none.
+  //
+  // A local client sends its own SSH_AUTH_SOCK. A client on another machine sends the agent ssh forwarded
+  // for its connection, which only the far end can see and the proxy reports (transport.Proxy.Agent): its
+  // own SSH_AUTH_SOCK names a socket on a machine the session is not on.
+  //
+  // The server points the session's agent link at the agent of whichever client is driving the session,
+  // so a program already running inside follows the person at the keyboard: see internal/sshagent. Empty
+  // from an older client, which then offers no agent.
+  string ssh_agent = 32;
+
+  // This client is on another machine than the server.
+  //
+  // A session it creates is given SSH_AUTH_SOCK as its agent link, since no agent this client has locally
+  // is reachable from the session, and what it records for `cm get-env` names that link rather than a
+  // socket on the client's machine. False from an older client, whose remote session gets no agent, which
+  // is what it got before.
+  bool remote_client = 33;
 }
 
 // IfRunning is what an Open carrying a command does when its session is already running.

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -476,5 +478,122 @@ func TestSessionDirComesFromTheMachineThatWillRunIt(t *testing.T) {
 				t.Errorf("sessionDir(%q) with remote %q = %q, want %q", tc.dir, tc.remote, got, tc.want)
 			}
 		})
+	}
+}
+
+// An attachment's connection is keyed on what its agent forwarding depends on, so a master opened before a
+// ForwardAgent was added to the ssh config is not reused by an attach made after it. That reuse is what left
+// every session on a host without an agent: the master had been up eight hours when the config changed.
+func TestRemoteDialerKeysAnAttachmentOnTheSSHConfig(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.1")
+	config := func(out string, err error) func(context.Context, string, ...string) ([]byte, error) {
+		return func(context.Context, string, ...string) ([]byte, error) { return []byte(out), err }
+	}
+	base := remote.Dialing{ControlDir: "/tmp/cmtest", ControlPersist: remote.DefaultControlPersist, Start: true}
+	yes := "user chancez\nforwardagent yes\n"
+
+	tests := []struct {
+		name   string
+		dialer remoteDialer
+		want   remote.Dialing
+	}{
+		{
+			// A short command needs no agent, so it shares the target's master whatever that forwards.
+			name:   "not an attachment",
+			dialer: remoteDialer{sshConfig: config(yes, nil)},
+			want:   base,
+		},
+		{
+			name:   "forwarding",
+			dialer: remoteDialer{forAgent: true, sshConfig: config(yes, nil)},
+			want: func() remote.Dialing {
+				d := base
+				d.ControlKey = yes + "\x00/tmp/agent.1"
+				d.ReportAgent = true
+				return d
+			}(),
+		},
+		// Sharing off, so the user's own ssh config could otherwise multiplex it through a master of theirs.
+		{
+			name:   "forwarding without sharing",
+			dialer: remoteDialer{forAgent: true, sshConfig: config(yes, nil), persist: -1},
+			want: func() remote.Dialing {
+				d := base
+				d.ControlPersist = -1
+				d.Dedicated = true
+				d.ReportAgent = true
+				return d
+			}(),
+		},
+		// Nothing forwarded, so there is no agent a stale master could be missing.
+		{
+			name:   "not forwarding",
+			dialer: remoteDialer{forAgent: true, sshConfig: config("forwardagent no\n", nil)},
+			want:   base,
+		},
+		// ssh's default, which -G prints anyway, but a missing line must not read as forwarding.
+		{
+			name:   "no forwardagent line",
+			dialer: remoteDialer{forAgent: true, sshConfig: config("user chancez\n", nil)},
+			want:   base,
+		},
+		{
+			name:   "config unreadable",
+			dialer: remoteDialer{forAgent: true, sshConfig: config("", errors.New("exit status 255"))},
+			want: func() remote.Dialing {
+				d := base
+				d.Dedicated = true
+				d.ReportAgent = true
+				return d
+			}(),
+		},
+		// A wrapper is not asked for -G, since it may connect instead.
+		{
+			name:   "not plain ssh",
+			dialer: remoteDialer{forAgent: true, command: []string{"kitten", "ssh"}, sshConfig: config(yes, nil)},
+			want: func() remote.Dialing {
+				d := base
+				d.Command = []string{"kitten", "ssh"}
+				d.Dedicated = true
+				d.ReportAgent = true
+				return d
+			}(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.dialer.target = remote.Target{Host: "work"}
+			tt.dialer.controlDir = "/tmp/cmtest"
+			if tt.dialer.persist == 0 {
+				tt.dialer.persist = remote.DefaultControlPersist
+			}
+			got := tt.dialer.dialing(t.Context(), true)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("dialing() = %+v\nwant %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// An interactive remote attachment offers the agent its own connection's proxy reported, not this
+// machine's SSH_AUTH_SOCK, which names a socket on the wrong machine. A follower drives nothing, so it does
+// not ask for one.
+func TestApplyRemoteOffersTheForwardedAgent(t *testing.T) {
+	d := &remoteDialer{target: remote.Target{Host: "work"}}
+	opts := client.Options{SSHAgent: func() string { return "/local/agent" }}
+	applyRemote(&opts, d, nil, nil, "laptop")
+
+	d.agent = "/tmp/ssh-X/agent.1"
+	if got := opts.SSHAgent(); got != "/tmp/ssh-X/agent.1" {
+		t.Errorf("SSHAgent() = %q, want the far end's %q", got, "/tmp/ssh-X/agent.1")
+	}
+	if !d.forAgent || !opts.RemoteClient {
+		t.Errorf("forAgent = %v, RemoteClient = %v, want both true", d.forAgent, opts.RemoteClient)
+	}
+
+	follower := &remoteDialer{target: remote.Target{Host: "work"}}
+	applyRemote(&client.Options{ReadOnly: true}, follower, nil, nil, "laptop")
+	if follower.forAgent {
+		t.Error("a read-only attachment asked for an agent connection")
 	}
 }
