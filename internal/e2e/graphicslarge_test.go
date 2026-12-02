@@ -70,10 +70,22 @@ func TestALargeImageReachesASecondClient(t *testing.T) {
 	const marker = "IMAGE-SENT"
 	// The marker starts on a fresh line, because the image leaves the cursor mid-row and a marker printed
 	// there wraps: measured as "I\\r\\nMAGE-SENT" in the pty, which no literal match can see.
-	script := "cat " + cmdPath + "; printf '\\r\\n" + marker + "\\r\\n'; sleep 60"
+	//
+	// The image waits for a file the test creates once this client has answered the graphics probe. Sent
+	// before the server has that answer, cm withholds it from the client and pushes it later re-encoded, so
+	// the payload never appears as written and the check below fails: 9 runs in 10 in the Linux image, and 6
+	// in 10 on main, where the program started as the attach completed.
+	gate := filepath.Join(e.state, "draw")
+	script := "while [ ! -e " + gate + " ]; do sleep 0.05; done; cat " + cmdPath + "; printf '\\r\\n" + marker +
+		"\\r\\n'; sleep 60"
 
 	// A terminal that can draw images, which cm now requires before sending any. See attachOnPtyDrawing.
 	first := attachOnPtyDrawing(t, e, nil, "gfxlarge", "--", "/bin/sh", "-c", script)
+	// The answer still has the client and the attach stream to cross, and nothing reports its arrival.
+	time.Sleep(300 * time.Millisecond)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitForOnPty(t, first, marker)
 	if got := first.output(); !strings.Contains(got, payload[:64]) {
 		t.Fatalf("the first client never received the transmission, so nothing below is being tested")

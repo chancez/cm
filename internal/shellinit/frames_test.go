@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/chancez/cm/internal/osc"
 )
@@ -240,7 +242,10 @@ func driveShellEnv(t *testing.T, bin string, args, env []string, lines ...string
 		_, _ = cmd.Process.Wait()
 	}()
 
-	var out bytes.Buffer
+	var (
+		outMu sync.Mutex
+		out   bytes.Buffer
+	)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -248,8 +253,11 @@ func driveShellEnv(t *testing.T, bin string, args, env []string, lines ...string
 		for {
 			n, err := ptmx.Read(buf)
 			if n > 0 {
+				outMu.Lock()
 				out.Write(buf[:n])
-				if bytes.Contains(out.Bytes(), []byte(marker)) {
+				seen := bytes.Contains(out.Bytes(), []byte(marker))
+				outMu.Unlock()
+				if seen {
 					return
 				}
 			}
@@ -258,8 +266,21 @@ func driveShellEnv(t *testing.T, bin string, args, env []string, lines ...string
 			}
 		}
 	}()
-
 	for _, line := range lines {
+		// A ctrl-z or ctrl-c is for the job, so it waits for one to hold the terminal. Sent while the line
+		// editor still did, it was read as a key: on a loaded machine bash lost the stopped job's frame
+		// entirely, and zsh never printed the marker after an interrupt, 2 runs in 6 on main. Bounded, so a
+		// test whose job never starts fails on its own assertion rather than hanging here.
+		if line == "\x1a" || line == "\x03" {
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				fg, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPGRP)
+				if err == nil && fg > 0 && fg != cmd.Process.Pid {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		if _, err := io.WriteString(ptmx, line); err != nil {
 			t.Fatalf("typing into %s: %v", bin, err)
 		}
@@ -272,6 +293,8 @@ func driveShellEnv(t *testing.T, bin string, args, env []string, lines ...string
 	select {
 	case <-done:
 	case <-time.After(20 * time.Second):
+		outMu.Lock()
+		defer outMu.Unlock()
 		t.Fatalf("%s never printed %q\nraw: %q", bin, marker, out.String())
 	}
 	// A beat past the marker, so a frame closed at the prompt after it is in the stream too. Without it the

@@ -159,6 +159,18 @@ func TestShellIntegrationReportsReachCM(t *testing.T) {
 			default:
 				send = `d='a;b\c 50% x'; cm_report done "$d"`
 			}
+			// At a prompt before typing, so the deadline below measures the report rather than the shell's
+			// startup. zsh runs compinit before the integration loads, which on a macOS install took 4.5 to
+			// 9.4s idle and longer loaded, against bash's 1.3s, and the report then missed a 10s deadline
+			// started at the send. Proved by a command's output rather than `wait --until idle`, which a
+			// session satisfies from its start, before the shell has run anything: under -race zsh was still
+			// in compinit when the line was typed, and missed the deadline the same way. The quotes keep the
+			// echoed input from matching. Not waitForPrompt, whose round-trip never resolved for bash here.
+			// Polled with read: a wait --match counts only output after it starts, which bash beat.
+			e.mustRun("send", name, `echo SHELL""READY`, "--enter")
+			e.waitFor(name+" to run a command", 60*time.Second, func() bool {
+				return strings.Contains(e.run("read", name).stdout, "SHELLREADY")
+			})
 			e.mustRun("send", name, send, "--enter")
 
 			// Polled rather than slept: the report travels shell -> pty -> shim -> server, and a fixed sleep
