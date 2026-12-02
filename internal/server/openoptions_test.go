@@ -35,6 +35,7 @@ func TestOpenOptionsFromCopiesEveryField(t *testing.T) {
 		Tags:          map[string]string{"role": "build"},
 		IfRunning:     serverv1.IfRunning_IF_RUNNING_ERROR,
 		InShell:       true,
+		SshAgent:      "/tmp/ssh-X/agent.1",
 	}
 
 	got := openOptionsFrom(open)
@@ -55,6 +56,7 @@ func TestOpenOptionsFromCopiesEveryField(t *testing.T) {
 		Tags:          map[string]string{"role": "build"},
 		IfRunning:     IfRunningError,
 		InShell:       true,
+		SSHAgent:      "/tmp/ssh-X/agent.1",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("openOptionsFrom() = %+v, want %+v", got, want)

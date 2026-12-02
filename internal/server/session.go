@@ -364,6 +364,12 @@ type Session struct {
 	clock func() time.Time
 	// leader is the attachment that last sent real typing, under ResizeLeader.
 	leader *attachToken
+	// agentLink, agentTarget, and agentSynced are this session's agent socket and where it was last
+	// pointed. See syncAgent. agentMu serializes repointing it, outside mu since it is filesystem work.
+	agentLink   string
+	agentTarget string
+	agentSynced bool
+	agentMu     sync.Mutex
 	// attachOrder increases with each attach.
 	attachOrder uint64
 	// watched records that a client attached in order to display the session, as opposed to one that
@@ -542,6 +548,9 @@ type clientSize struct {
 	pid     int32
 	// configPath is the config file the client resolved, for `cm doctor`. Empty from an older client.
 	configPath string
+	// sshAgent is the agent socket the client offers, a path on this machine. Empty for none. See
+	// syncAgent.
+	sshAgent string
 	// capabilities is what the client reported it can do, also for reporting only.
 	//
 	// The zero Set for a client that sent none, which answers capability.Unknown to everything rather
@@ -2635,10 +2644,12 @@ func (s *Session) noteClientInput(tok *attachToken) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if cs := s.clientSizes[tok]; cs != nil {
 		cs.lastInputAt = s.now()
 	}
+	s.mu.Unlock()
+	// Typing is what moves the agent, as it is what names the window someone is using.
+	s.syncAgent()
 }
 
 // AttachedClients describes the clients attached right now.
@@ -2901,11 +2912,12 @@ func (s *Session) reserveClientLocked() *attachToken {
 // never arrived, and under ResizeSmallest it would resize the session twice for one failed attach.
 func (s *Session) releaseClient(tok *attachToken) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.clientSizes, tok)
 	if s.leader == tok {
 		s.leader = nil
 	}
+	s.mu.Unlock()
+	s.syncAgent()
 }
 
 // attach registers a subscriber and returns it along with the sequence number its stream
@@ -3639,6 +3651,8 @@ func (s *Session) detach(a attachment) (last bool) {
 				s.log.Warn("resizing after a client detached failed", "error", err)
 			}
 		}
+		// Its agent goes with it, since the socket sshd made for its connection is about to.
+		s.syncAgent()
 	}
 	return s.clients.Add(-1) == 0
 }

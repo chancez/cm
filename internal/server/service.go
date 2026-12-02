@@ -134,6 +134,7 @@ func openOptionsFrom(open *serverv1.Open) OpenOptions {
 		InShell:       open.InShell,
 		// Carried so a reader is not given a new shell in place of the session it asked to observe.
 		ReadOnly: open.ReadOnly,
+		SSHAgent: open.SshAgent,
 	}
 }
 
@@ -201,8 +202,15 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 	//
 	// After Open rather than before, because a session created by this call has no row to update
 	// until then.
-	if len(open.ClientEnv) > 0 {
-		if err := s.mgr.store.Apply(ctx, sess.id, store.Update{Env: open.ClientEnv}); err != nil {
+	//
+	// A client on another machine records the session's agent link as its SSH_AUTH_SOCK: what it has
+	// locally names a socket on that machine, and the link is the one path here that leads to its agent.
+	clientEnv := open.ClientEnv
+	if open.RemoteClient {
+		clientEnv = sess.agentEnv(clientEnv)
+	}
+	if len(clientEnv) > 0 {
+		if err := s.mgr.store.Apply(ctx, sess.id, store.Update{Env: clientEnv}); err != nil {
 			// Advisory: the session works, but `get-env` will hand out stale values, which is
 			// otherwise mysterious.
 			s.mgr.log.Warn("recording client environment failed",
@@ -241,6 +249,9 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 		// querying program hang.
 		sess.markReadOnly(tok)
 	}
+	// After markReadOnly, so a follower's agent is never followed even for an instant, and before sizing and
+	// the restore, so the creating client's agent is in place by the time its shell first prompts.
+	sess.noteClientAgent(tok, open.SshAgent)
 
 	// Sized before the screen is taken, so the snapshot below describes this client's width. Whether
 	// this client's size wins depends on the configured policy, which only matters once several

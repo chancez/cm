@@ -149,6 +149,21 @@ func (d Dirs) ShimSocket(session string) string {
 	return filepath.Join(d.Runtime, "shim-"+session+".sock")
 }
 
+// AgentSocketPrefix and AgentSocketSuffix bracket a session ID in AgentSocket's name, so a sweep can find
+// every one.
+const (
+	AgentSocketPrefix = "agent-"
+	AgentSocketSuffix = ".sock"
+)
+
+// AgentSocket is the ssh agent socket a session created from another machine is given as SSH_AUTH_SOCK: a
+// symlink the server points at the agent of whichever client is driving the session. See internal/sshagent.
+//
+// Takes an ID, which is validated on allocation, for the reason ShimSocket's caller must validate a name.
+func (d Dirs) AgentSocket(session string) string {
+	return filepath.Join(d.Runtime, AgentSocketPrefix+session+AgentSocketSuffix)
+}
+
 // ServerStartErr is where a server spawned in the background has its stderr captured.
 //
 // In the runtime directory rather than alongside the logs, and for two reasons. It is about one attempt to

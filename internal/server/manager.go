@@ -10,8 +10,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/chancez/cm/internal/seq"
 	"github.com/chancez/cm/internal/seqlog"
 	"github.com/chancez/cm/internal/spaces"
+	"github.com/chancez/cm/internal/sshagent"
 	"github.com/chancez/cm/internal/store"
 	"github.com/chancez/cm/internal/tags"
 	"github.com/chancez/cm/internal/termmodes"
@@ -324,6 +327,7 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 		m.sessions[rec.ID] = sess
 		m.mu.Unlock()
 	}
+	m.sweepAgentLinks()
 	return nil
 }
 
@@ -509,6 +513,9 @@ func (m *Manager) adopt(
 	}
 	fault.At(fault.AfterSessionStart)
 	sess.log = m.log.With("session", rec.ID)
+	// Unknown target: an adopted session's link leads wherever the last server left it, which is a client
+	// that has since reconnected over a new connection, so the first client to return repoints it.
+	sess.setAgentLink(m.agentLink(rec.ID), "")
 	// Labelled from the store, so a session adopted after a server restart is described by the name a
 	// person knows it by rather than by its ID. Without this every message about an adopted session, and
 	// every doctor finding, names something the user never typed.
@@ -1019,6 +1026,9 @@ type OpenOptions struct {
 	// ClientEnv holds terminal-related variables from the attaching client, recorded so a shell
 	// in the session can refresh them later.
 	ClientEnv map[string]string
+	// SSHAgent is the agent socket the creating client offers, a path on this machine, so a session this
+	// creates has its agent link in place before its shell starts. See prepareAgent.
+	SSHAgent string
 	// IfRunning decides what a command does when the session is already running. Without a command it has
 	// no effect, since attaching drops nothing. See refuseRunning.
 	IfRunning IfRunning
@@ -1469,6 +1479,9 @@ func (m *Manager) create(ctx context.Context, opts OpenOptions) (*Session, error
 		}
 	}
 
+	// An agent from the first prompt, for a shell that would otherwise have none.
+	agentLink := m.prepareAgent(&opts)
+
 	// A command to bring back goes to the shell in its environment as well, for cm's integration to start
 	// itself, and is typed in only if the shell does not take it. Command is empty here, so this is always the
 	// default shell. See restoreEnv.
@@ -1489,6 +1502,9 @@ func (m *Manager) create(ctx context.Context, opts OpenOptions) (*Session, error
 	if err != nil {
 		_ = m.store.Delete(ctx, opts.id)
 		return nil, err
+	}
+	if agentLink != "" {
+		sess.setAgentLink(agentLink, opts.SSHAgent)
 	}
 	if typed != nil {
 		go m.typeCommand(sess, *typed)
@@ -1517,6 +1533,67 @@ func (m *Manager) create(ctx context.Context, opts OpenOptions) (*Session, error
 	m.sessions[opts.id] = sess
 	m.mu.Unlock()
 	return sess, nil
+}
+
+// agentLink is the agent socket for a session, or empty when the path would not fit a unix socket. See
+// internal/sshagent.
+func (m *Manager) agentLink(id string) string {
+	link := m.dirs.AgentSocket(id)
+	if paths.CheckSocketPath(link) != nil {
+		return ""
+	}
+	return link
+}
+
+// prepareAgent gives a session being created an agent socket of cm's, when its environment names no agent
+// of its own, and points it at the creating client's agent before the shell starts. Returns the link, or
+// empty when the session does not use one.
+//
+// A shell with no SSH_AUTH_SOCK is a session created from another machine: sessionenv.CrossHost sends no
+// sockets, and a server keeps none of its own. Its shell then started with no agent at all, so `git push`
+// in it failed with "Permission denied (publickey)" from every laptop, forwarding or not. A local session
+// keeps the agent it inherited, which is what it had before.
+//
+// Pointed before the spawn, because a shell's startup files decide on an agent once. A link that led
+// nowhere at the first prompt would have been replaced by whatever fallback they chose.
+func (m *Manager) prepareAgent(opts *OpenOptions) string {
+	for _, kv := range opts.Env {
+		if strings.HasPrefix(kv, sshagent.EnvVar+"=") {
+			return ""
+		}
+	}
+	link := m.agentLink(opts.id)
+	if link == "" {
+		return ""
+	}
+	if err := sshagent.Point(link, opts.SSHAgent); err != nil {
+		// The session still works without an agent, as every remote one did before this.
+		m.log.Warn("preparing the session's agent socket failed", "session", opts.id, "error", err)
+		return ""
+	}
+	opts.Env = append(slices.Clone(opts.Env), sshagent.EnvVar+"="+link)
+	return link
+}
+
+// sweepAgentLinks removes the agent sockets of sessions this server does not hold, which a server that
+// stopped uncleanly leaves behind. Called once adoption has finished, since a session revived later
+// points its own link again.
+func (m *Manager) sweepAgentLinks() {
+	matches, err := filepath.Glob(filepath.Join(m.dirs.Runtime, paths.AgentSocketPrefix+"*"+paths.AgentSocketSuffix))
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, path := range matches {
+		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), paths.AgentSocketPrefix), paths.AgentSocketSuffix)
+		if _, live := m.sessions[id]; live {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			m.log.Warn("removing a stale agent socket failed", "path", path, "error", err)
+		}
+	}
 }
 
 // shellPIDAttempts and shellPIDRetryDelay bound the retry above.
