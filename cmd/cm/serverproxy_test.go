@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/chancez/cm/internal/paths"
+	"github.com/chancez/cm/internal/remote"
 	"github.com/chancez/cm/internal/transport"
 )
 
@@ -84,7 +85,7 @@ func TestServerProxyForwardsBothWaysAndHalfCloses(t *testing.T) {
 	// own timeout minutes later with a stack dump.
 	var out bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- runServerProxy(t.Context(), dirs, clientRead, &out, false) }()
+	go func() { done <- runServerProxy(t.Context(), dirs, clientRead, &out, false, "") }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -98,7 +99,7 @@ func TestServerProxyForwardsBothWaysAndHalfCloses(t *testing.T) {
 		t.Errorf("the server received %q, want %q", got, "hello")
 	}
 	// The whole of what the client saw: the banner, then everything the server said.
-	want := transport.ProxyBanner(paths.Version()) + "goodbye"
+	want := transport.ProxyBanner(transport.Proxy{Version: paths.Version()}) + "goodbye"
 	if out.String() != want {
 		t.Errorf("the client received %q, want %q", out.String(), want)
 	}
@@ -112,7 +113,7 @@ func TestServerProxyWithoutStartDoesNotStartAServer(t *testing.T) {
 	dirs := proxyDirs(t)
 
 	var out bytes.Buffer
-	err := runServerProxy(t.Context(), dirs, strings.NewReader(""), &out, false)
+	err := runServerProxy(t.Context(), dirs, strings.NewReader(""), &out, false, "")
 	if err == nil {
 		t.Fatal("runServerProxy() error = nil, want an error")
 	}
@@ -127,5 +128,50 @@ func TestServerProxyWithoutStartDoesNotStartAServer(t *testing.T) {
 	}
 	if _, err := os.Stat(dirs.ServerSocket()); err == nil {
 		t.Error("a server socket exists, so a server was started after all")
+	}
+}
+
+// The variable a client sends is the one that sets --report-agent. They are named in two packages, the
+// client's in internal/remote and the flag here, and bindEnv derives the binding from the flag's name, so a
+// rename on either side would leave every proxy silently not reporting and every remote session without an
+// agent.
+func TestReportAgentEnvSetsTheProxyFlag(t *testing.T) {
+	t.Setenv(remote.ReportAgentEnv, "1")
+
+	root := newRootCommand()
+	proxy, _, err := root.Find([]string{"server", "proxy"})
+	if err != nil {
+		t.Fatalf("Find(server proxy) error = %v", err)
+	}
+	if err := bindEnv(proxy); err != nil {
+		t.Fatalf("bindEnv() error = %v", err)
+	}
+	if got := proxy.Flags().Lookup("report-agent").Value.String(); got != "true" {
+		t.Errorf("--report-agent = %s with %s=1 set, want true", got, remote.ReportAgentEnv)
+	}
+}
+
+// Asked, the proxy names its own SSH_AUTH_SOCK in the banner, which is the forwarded agent's path on this
+// machine. The whole banner line, since an older client reads it too.
+func TestServerProxyReportsItsAgent(t *testing.T) {
+	dirs := proxyDirs(t)
+	l, err := net.Listen("unix", dirs.ServerSocket())
+	if err != nil {
+		t.Fatalf("Listen() error = %v, want nil", err)
+	}
+	defer l.Close()
+	go func() {
+		if conn, err := l.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+
+	var out bytes.Buffer
+	if err := runServerProxy(t.Context(), dirs, strings.NewReader(""), &out, false, "/tmp/ssh-X/agent.1"); err != nil {
+		t.Fatalf("runServerProxy() error = %v, want nil", err)
+	}
+	want := transport.ProxyBanner(transport.Proxy{Version: paths.Version(), Agent: "/tmp/ssh-X/agent.1"})
+	if out.String() != want {
+		t.Errorf("the client received %q, want %q", out.String(), want)
 	}
 }

@@ -12,24 +12,24 @@ import (
 // A proxy is any program that says the right thing and then forwards bytes, which is what makes this
 // testable with no ssh, no remote host, and no cm binary. `sh -c` standing in for the far end is the same
 // substitution the real transport makes: DialCommand does not know what ssh is.
-func fakeProxy(t *testing.T, script string) (*commandConn, string) {
+func fakeProxy(t *testing.T, script string) (*commandConn, Proxy) {
 	t.Helper()
 
-	conn, version, err := dialCommand(t.Context(), "sh", "-c", script)
+	conn, p, err := dialCommand(t.Context(), "sh", "-c", script)
 	if err != nil {
 		t.Fatalf("dialCommand() error = %v, want nil", err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return conn, version
+	return conn, p
 }
 
 // The handshake completes and the connection carries bytes afterwards, which together are the whole
 // contract: dialing means a server is reachable, and what follows is untouched.
 func TestDialCommandHandshakeThenCarriesBytes(t *testing.T) {
-	conn, version := fakeProxy(t, `printf 'cm-proxy 1 0.9.9\n'; exec cat`)
+	conn, p := fakeProxy(t, `printf 'cm-proxy 1 0.9.9\n'; exec cat`)
 
-	if version != "0.9.9" {
-		t.Errorf("version = %q, want %q", version, "0.9.9")
+	if want := (Proxy{Version: "0.9.9"}); p != want {
+		t.Errorf("proxy = %+v, want %+v", p, want)
 	}
 
 	// Sent after the banner, so a byte of it appearing here would mean the handshake over-read into the
@@ -90,16 +90,23 @@ func TestParseProxyBannerRejectsAnotherProtocol(t *testing.T) {
 
 func TestParseProxyBanner(t *testing.T) {
 	tests := []struct {
-		name        string
-		line        string
-		wantVersion string
-		wantErr     bool
+		name    string
+		line    string
+		want    Proxy
+		wantErr bool
 	}{
-		{name: "a banner", line: "cm-proxy 1 0.4.0", wantVersion: "0.4.0"},
-		{name: "trailing space", line: "cm-proxy 1 0.4.0 \n", wantVersion: "0.4.0"},
+		{name: "a banner", line: "cm-proxy 1 0.4.0", want: Proxy{Version: "0.4.0"}},
+		{name: "trailing space", line: "cm-proxy 1 0.4.0 \n", want: Proxy{Version: "0.4.0"}},
 		// A version is informational, so its absence is not a refusal: an older build that reported none
 		// still speaks the protocol it claims.
-		{name: "no version", line: "cm-proxy 1", wantVersion: ""},
+		{name: "no version", line: "cm-proxy 1", want: Proxy{}},
+		{
+			name: "an agent",
+			line: "cm-proxy 1 0.4.0 agent=%2Ftmp%2Fssh-XXXXJ8jw1M%2Fagent.1825668",
+			want: Proxy{Version: "0.4.0", Agent: "/tmp/ssh-XXXXJ8jw1M/agent.1825668"},
+		},
+		// Ignored rather than refused, so a newer proxy can add a field without a protocol bump.
+		{name: "a field from a newer proxy", line: "cm-proxy 1 0.4.0 colour=blue", want: Proxy{Version: "0.4.0"}},
 		{name: "another program", line: "Last login: Tue", wantErr: true},
 		{name: "no protocol number", line: "cm-proxy v1 0.4.0", wantErr: true},
 		{name: "empty", line: "", wantErr: true},
@@ -110,10 +117,32 @@ func TestParseProxyBanner(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseProxyBanner(%q) error = %v, wantErr %v", tt.line, err, tt.wantErr)
 			}
-			if got != tt.wantVersion {
-				t.Errorf("parseProxyBanner(%q) = %q, want %q", tt.line, got, tt.wantVersion)
+			if got != tt.want {
+				t.Errorf("parseProxyBanner(%q) = %+v, want %+v", tt.line, got, tt.want)
 			}
 		})
+	}
+}
+
+// What a proxy writes is what a dialer reads back, including a path with a space in it, which would
+// otherwise split into two fields.
+func TestProxyBannerRoundTrips(t *testing.T) {
+	want := Proxy{Version: "f10c21e6e257-dirty", Agent: "/tmp/odd dir/agent.1"}
+	got, err := parseProxyBanner(ProxyBanner(want))
+	if err != nil {
+		t.Fatalf("parseProxyBanner() error = %v, want nil", err)
+	}
+	if got != want {
+		t.Errorf("parseProxyBanner(ProxyBanner(%+v)) = %+v", want, got)
+	}
+}
+
+// A banner without an agent is the line an older client already reads, byte for byte. That client stops at
+// about 74 bytes and takes everything after the protocol number as the version, so the agent field is only
+// safe because a proxy adds it when asked, and the default line must not change underneath it.
+func TestProxyBannerWithoutAnAgentIsUnchanged(t *testing.T) {
+	if got, want := ProxyBanner(Proxy{Version: "0.4.0"}), "cm-proxy 1 0.4.0\n"; got != want {
+		t.Errorf("ProxyBanner() = %q, want %q", got, want)
 	}
 }
 

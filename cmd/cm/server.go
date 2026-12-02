@@ -71,7 +71,7 @@ for development.`,
 // Hidden because nobody types it: it is what `--remote` runs, and its stdout is a protocol rather than
 // anything to read.
 func newServerProxyCommand(g *globals) *cobra.Command {
-	var start bool
+	var start, reportAgent bool
 
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -87,7 +87,11 @@ server behind it. Not useful to run by hand: stdout carries a protocol.`,
 			if err != nil {
 				return err
 			}
-			return runServerProxy(cmd.Context(), dirs, os.Stdin, os.Stdout, start)
+			agent := ""
+			if reportAgent {
+				agent = os.Getenv("SSH_AUTH_SOCK")
+			}
+			return runServerProxy(cmd.Context(), dirs, os.Stdin, os.Stdout, start, agent)
 		},
 	}
 	// Off by default, because starting a server is a decision with a policy behind it and that policy
@@ -99,6 +103,15 @@ server behind it. Not useful to run by hand: stdout carries a protocol.`,
 	// reconnects an outage produces.
 	cmd.Flags().BoolVar(&start, "start", false,
 		"start a server if none is running, instead of failing")
+	// Name this process's SSH_AUTH_SOCK in the banner, which is the agent ssh forwarded for this connection.
+	//
+	// Asked for through its variable, CM_REPORT_AGENT, rather than the flag, and that is the reason it can
+	// be asked for at all. A client sends `env CM_REPORT_AGENT=1 cm server proxy`: a proxy predating this
+	// ignores a variable it has never heard of, where it would refuse an unknown flag and fail the
+	// connection. And it is off unless asked, because a client predating it reads the extra field as part of
+	// the version and refuses a banner longer than it expects. See transport.ProxyBanner.
+	cmd.Flags().BoolVar(&reportAgent, "report-agent", false,
+		"name this connection's forwarded ssh agent in the banner")
 	return cmd
 }
 
@@ -109,6 +122,7 @@ func runServerProxy(
 	in io.Reader,
 	out io.Writer,
 	start bool,
+	agent string,
 ) error {
 	conn, err := dialServerSocket(ctx, dirs, start)
 	if err != nil {
@@ -119,7 +133,10 @@ func runServerProxy(
 	// Written only now that there is a server behind it, because that is what the banner claims. The
 	// dialer treats it as the moment the connection became usable, so announcing any earlier would report
 	// a server that might not exist. See transport.ProxyBanner.
-	if _, err := io.WriteString(out, transport.ProxyBanner(paths.Version())); err != nil {
+	if _, err := io.WriteString(out, transport.ProxyBanner(transport.Proxy{
+		Version: paths.Version(),
+		Agent:   agent,
+	})); err != nil {
 		return fmt.Errorf("announcing this proxy: %w", err)
 	}
 

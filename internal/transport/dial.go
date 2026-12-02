@@ -31,18 +31,20 @@ func DialServer(socketPath string) (Conn, serverv1.ServerClient, error) {
 // machine without knowing one exists. See DialCommand for what the program has to do, and docs/rpc.md for
 // why remote access is a tunnel rather than a listener.
 //
-// Also reports the remote's version, which has nowhere else to come from: a local client learns a
-// server's build from Status, and this is known one round trip earlier, in time to explain a refusal.
+// Also reports what the proxy said about itself, which has nowhere else to come from: a local client learns
+// a server's build from Status, and this is known one round trip earlier, in time to explain a refusal. And
+// the remote's agent socket is something no RPC could report, since the server is not the process sshd gave
+// it to.
 func DialServerVia(
 	ctx context.Context,
 	name string,
 	args ...string,
-) (Conn, serverv1.ServerClient, string, error) {
-	cl, version, err := DialCommand(ctx, name, args...)
+) (Conn, serverv1.ServerClient, Proxy, error) {
+	cl, p, err := DialCommand(ctx, name, args...)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, Proxy{}, err
 	}
-	return cl, serverv1.NewServerClient(cl), version, nil
+	return cl, serverv1.NewServerClient(cl), p, nil
 }
 
 // DialShim connects to a session's shim and returns a typed client.

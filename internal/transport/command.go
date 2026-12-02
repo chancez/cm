@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -27,6 +28,24 @@ const ProxyProtocol = 1
 // proxyBannerPrefix opens the line a proxy writes before it forwards anything.
 const proxyBannerPrefix = "cm-proxy "
 
+// Proxy is what a proxy reports about itself in its banner.
+type Proxy struct {
+	// Version is the remote cm's build, informational only.
+	Version string
+	// Agent is the SSH_AUTH_SOCK the proxy itself was given, a path on the remote: the agent ssh forwarded
+	// from this end, when it forwarded one. Empty when there is none, or the proxy was not asked, or it is
+	// too old to know how.
+	//
+	// Reported by the far end because only the far end can see it. sshd creates the forwarded socket for
+	// the connection and puts it in the environment of the command it runs, which is the proxy, and nothing
+	// on this machine knows the path. The server needs it to point a session at the agent of whichever
+	// client is driving it: see internal/sshagent.
+	Agent string
+}
+
+// proxyAgentKey names the agent in a banner.
+const proxyAgentKey = "agent"
+
 // ProxyBanner is the line a proxy writes once it has a server to forward to.
 //
 // A banner exists so that dialing means "there is a server on the other end" rather than "a process
@@ -37,8 +56,17 @@ const proxyBannerPrefix = "cm-proxy "
 //
 // It carries the remote's version because this is the one moment both ends are known at once, and a
 // remote cm too old to have a proxy at all fails here, where the message can say so.
-func ProxyBanner(version string) string {
-	return fmt.Sprintf("%s%d %s\n", proxyBannerPrefix, ProxyProtocol, version)
+//
+// Anything after the version is key=value fields, values query-escaped so a path with a space stays one
+// field. A proxy adds them only when its client asked, because a client predating them reads everything
+// after the protocol number as the version and gives up on a line longer than about 74 bytes: see
+// `cm server proxy --report-agent`.
+func ProxyBanner(p Proxy) string {
+	line := fmt.Sprintf("%s%d %s", proxyBannerPrefix, ProxyProtocol, p.Version)
+	if p.Agent != "" {
+		line += " " + proxyAgentKey + "=" + url.QueryEscape(p.Agent)
+	}
+	return line + "\n"
 }
 
 // proxyReadyTimeout bounds how long a proxy has to write its banner.
@@ -54,6 +82,10 @@ const proxyReadyTimeout = 30 * time.Second
 // attachment left open for days, would otherwise grow this without limit.
 const diagTail = 4096
 
+// maxBannerLen bounds the banner line, so a program that never writes a newline is refused rather than
+// read forever. Room for a path in it, which is the only thing of any length a banner carries.
+const maxBannerLen = 4096
+
 // DialCommand runs a program and speaks to a cm server through its standard input and output.
 //
 // The program is the transport. `ssh host cm server proxy` reaches a server on another machine without
@@ -67,31 +99,31 @@ const diagTail = 4096
 // ctx bounds the life of the process, not just the dial: cancelling it kills the program, which is what
 // makes a cancelled attach take its ssh with it.
 //
-// Returns the concrete *ttrpc.Client for the same reason DialTTRPC does, and reports the remote's
-// version so a caller can log which build answered.
-func DialCommand(ctx context.Context, name string, args ...string) (*ttrpc.Client, string, error) {
-	conn, version, err := dialCommand(ctx, name, args...)
+// Returns the concrete *ttrpc.Client for the same reason DialTTRPC does, and reports what the proxy said
+// about itself so a caller can log which build answered and learn the remote's agent.
+func DialCommand(ctx context.Context, name string, args ...string) (*ttrpc.Client, Proxy, error) {
+	conn, p, err := dialCommand(ctx, name, args...)
 	if err != nil {
-		return nil, "", err
+		return nil, Proxy{}, err
 	}
-	return ttrpc.NewClient(conn), version, nil
+	return ttrpc.NewClient(conn), p, nil
 }
 
 // dialCommand starts the program and completes the handshake.
-func dialCommand(ctx context.Context, name string, args ...string) (*commandConn, string, error) {
+func dialCommand(ctx context.Context, name string, args ...string) (*commandConn, Proxy, error) {
 	// os.Pipe rather than cmd.StdinPipe and cmd.StdoutPipe, for two reasons. This keeps ownership of the
 	// descriptors it holds, where cmd.Wait closes the ones it handed out, and reading a pipe after Wait
 	// closed it is "file already closed" rather than the EOF a caller expects. And an *os.File is
 	// pollable, so SetDeadline is real on this connection rather than something it has to refuse.
 	childIn, ourWrite, err := os.Pipe()
 	if err != nil {
-		return nil, "", fmt.Errorf("creating a pipe to %s: %w", name, err)
+		return nil, Proxy{}, fmt.Errorf("creating a pipe to %s: %w", name, err)
 	}
 	ourRead, childOut, err := os.Pipe()
 	if err != nil {
 		childIn.Close()
 		ourWrite.Close()
-		return nil, "", fmt.Errorf("creating a pipe from %s: %w", name, err)
+		return nil, Proxy{}, fmt.Errorf("creating a pipe from %s: %w", name, err)
 	}
 
 	// Captured rather than inherited, and that is load-bearing twice over. ssh writes "Permission denied
@@ -106,7 +138,7 @@ func dialCommand(ctx context.Context, name string, args ...string) (*commandConn
 		childOut.Close()
 		ourWrite.Close()
 		ourRead.Close()
-		return nil, "", fmt.Errorf("creating a pipe for %s's diagnostics: %w", name, err)
+		return nil, Proxy{}, fmt.Errorf("creating a pipe for %s's diagnostics: %w", name, err)
 	}
 
 	diag := &tailBuffer{}
@@ -131,7 +163,7 @@ func dialCommand(ctx context.Context, name string, args ...string) (*commandConn
 		ourWrite.Close()
 		ourRead.Close()
 		ourDiag.Close()
-		return nil, "", fmt.Errorf("running %s: %w", name, err)
+		return nil, Proxy{}, fmt.Errorf("running %s: %w", name, err)
 	}
 	// The child holds its own copies now, and these must go or no pipe ever reports EOF: a read would
 	// block forever on a descriptor this process is still keeping open.
@@ -142,14 +174,14 @@ func dialCommand(ctx context.Context, name string, args ...string) (*commandConn
 	conn := &commandConn{name: name, cmd: cmd, w: ourWrite, r: ourRead, diagPipe: ourDiag, diag: diag}
 	conn.drainDiag()
 
-	version, err := conn.readBanner(ctx)
+	p, err := conn.readBanner(ctx)
 	if err != nil {
 		// Closed and collected here rather than left to the caller: no connection escapes on this path, so
 		// nothing else will ever call Close, and an uncollected child is a zombie per dial attempt.
 		conn.Close()
-		return nil, "", err
+		return nil, Proxy{}, err
 	}
-	return conn, version, nil
+	return conn, p, nil
 }
 
 // commandConn is a net.Conn carried by a child process's standard input and output.
@@ -211,14 +243,14 @@ func (c *commandConn) said() string {
 	return c.diag.String()
 }
 
-// readBanner waits for the proxy to report itself, and returns the version it reported.
-func (c *commandConn) readBanner(ctx context.Context) (string, error) {
+// readBanner waits for the proxy to report itself, and returns what it reported.
+func (c *commandConn) readBanner(ctx context.Context) (Proxy, error) {
 	deadline := time.Now().Add(proxyReadyTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	if err := c.r.SetReadDeadline(deadline); err != nil {
-		return "", fmt.Errorf("bounding the wait for %s: %w", c.name, err)
+		return Proxy{}, fmt.Errorf("bounding the wait for %s: %w", c.name, err)
 	}
 
 	// A byte at a time, to a newline, so not one byte of what follows is consumed. The alternative, a
@@ -226,14 +258,14 @@ func (c *commandConn) readBanner(ctx context.Context) (string, error) {
 	// buffer to save about thirty syscalls once.
 	var line strings.Builder
 	buf := make([]byte, 1)
-	for line.Len() <= len(proxyBannerPrefix)+64 {
+	for line.Len() <= maxBannerLen {
 		n, err := c.r.Read(buf)
 		if n > 0 {
 			if buf[0] == '\n' {
 				// Clearing the deadline, because from here the connection is ttrpc's and a stream can
 				// legitimately sit idle for hours.
 				if err := c.r.SetReadDeadline(time.Time{}); err != nil {
-					return "", fmt.Errorf("clearing the read deadline on %s: %w", c.name, err)
+					return Proxy{}, fmt.Errorf("clearing the read deadline on %s: %w", c.name, err)
 				}
 				return parseProxyBanner(line.String())
 			}
@@ -241,10 +273,10 @@ func (c *commandConn) readBanner(ctx context.Context) (string, error) {
 			continue
 		}
 		if err != nil {
-			return "", c.startupError(err, line.String())
+			return Proxy{}, c.startupError(err, line.String())
 		}
 	}
-	return "", c.startupError(errors.New("no banner"), line.String())
+	return Proxy{}, c.startupError(errors.New("no banner"), line.String())
 }
 
 // startupError explains a handshake that did not complete.
@@ -299,22 +331,41 @@ func looksTooOld(said string) bool {
 }
 
 // parseProxyBanner reads the banner line a proxy opens with.
-func parseProxyBanner(line string) (string, error) {
+//
+// Fields this build does not know are ignored rather than refused, so a newer proxy can add one without a
+// protocol bump: the protocol number is for a change an older client cannot survive, and an extra field is
+// not one.
+func parseProxyBanner(line string) (Proxy, error) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(line), strings.TrimSpace(proxyBannerPrefix)+" ")
 	if !ok {
-		return "", fmt.Errorf("expected a cm proxy, got %q", strings.TrimSpace(line))
+		return Proxy{}, fmt.Errorf("expected a cm proxy, got %q", strings.TrimSpace(line))
 	}
-	protocol, version, _ := strings.Cut(rest, " ")
-	n, err := strconv.Atoi(protocol)
+	fields := strings.Fields(rest)
+	n, err := strconv.Atoi(fields[0])
 	if err != nil {
-		return "", fmt.Errorf("expected a cm proxy protocol version, got %q", strings.TrimSpace(line))
+		return Proxy{}, fmt.Errorf("expected a cm proxy protocol version, got %q", strings.TrimSpace(line))
 	}
 	if n != ProxyProtocol {
-		return "", fmt.Errorf(
+		return Proxy{}, fmt.Errorf(
 			"the remote cm speaks proxy protocol %d and this one speaks %d; upgrade whichever is older",
 			n, ProxyProtocol)
 	}
-	return strings.TrimSpace(version), nil
+	var p Proxy
+	if len(fields) > 1 {
+		p.Version = fields[1]
+	}
+	for _, f := range fields[min(len(fields), 2):] {
+		k, v, ok := strings.Cut(f, "=")
+		if !ok || k != proxyAgentKey {
+			continue
+		}
+		// A value that does not unescape is dropped rather than refused: it is advisory, and a connection
+		// without an agent still works.
+		if agent, err := url.QueryUnescape(v); err == nil {
+			p.Agent = agent
+		}
+	}
+	return p, nil
 }
 
 func (c *commandConn) Read(p []byte) (int, error)  { return c.r.Read(p) }
