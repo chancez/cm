@@ -522,6 +522,11 @@ same shape, and a long-lived session quietly loses the ability to push to git.
 
 `cm get-env` prints what the most recent client had, for a shell hook to apply.
 
+A client on another machine records none of the variables naming something on its own machine,
+`sessionenv.LocalOnlyVars`, so the diff unsets them rather than pointing a shell at a socket that is not
+there. Its `SSH_AUTH_SOCK` is recorded as the session's agent link, which leads to the forwarded agent of
+whichever client last typed. See "The ssh agent follows whoever is typing" in `docs/rpc.md`.
+
 ### Shell integration
 
 ```sh

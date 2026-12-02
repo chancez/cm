@@ -241,7 +241,9 @@ forwards. Nothing else. A shell on another host builds its own `PATH` and `HOME`
 would put a macOS `PATH` in front of a Linux shell. `TERMINFO` is excluded deliberately, since it names a
 directory here, and so is everything naming a socket: `KITTY_LISTEN_ON`, `SSH_AUTH_SOCK`, `DISPLAY`. A
 kitten inside a remote session therefore cannot reach the local kitty, which is a known limit rather than a
-bug to fix; kitty's own ssh kitten is what solves it for anyone who needs it.
+bug to fix; kitty's own ssh kitten is what solves it for anyone who needs it. The agent is the exception,
+and has a section of its own below. What a remote attachment *records* for `cm get-env` drops the same
+sockets, `sessionenv.LocalOnlyVars`: it once handed a Linux shell macOS launchd's agent path.
 
 One variable goes the other way, and it is the only thing cm supplies rather than forwards: `CM_CLIENT_HOST`
 holds the name of the machine whose client created or last attached the session, and is set only when that
@@ -333,6 +335,43 @@ because os/exec creates a copying goroutine for anything else and `Wait` then wa
 holding that pipe rather than for the child. Measured at 8.01s for a grandchild with eight seconds left
 to live, after the child had already been killed; an ssh with a `ProxyCommand` or `ProxyJump` is exactly
 that shape.
+
+**The ssh agent follows whoever is typing.** A session on a shared host is driven from more than one
+laptop in turn, the agent with the keys is on whichever laptop that is, and a program started under one of
+them, an editor or a coding agent, has its `SSH_AUTH_SOCK` fixed for life. So a session created without an
+agent of its own, which is every session created from another machine, is born with `SSH_AUTH_SOCK` naming
+`agent-<id>.sock` in the runtime directory, and the server keeps that path a symlink to the agent of the
+client that typed last. Every agent request connects afresh, so a program started before a switch reaches
+the new agent on its next request. Typing is the signal for the reason it is for `cm clients`: it is the
+only one that names a window. Followers are never followed. A driver with no agent leaves the session with
+none rather than borrowing another client's, which would put an approval prompt in front of nobody. The
+link is pointed before the shell starts, since shell startup files choose an agent once.
+
+The agent a remote client offers is the one sshd forwarded for its connection, and only the far end can see
+it: sshd puts it in the environment of the command it runs, which is the proxy. So the client runs the
+proxy as `env CM_REPORT_AGENT=1 cm server proxy` and the banner carries `agent=<path>`. The variable rather
+than a flag because an older proxy ignores an unknown variable and refuses an unknown flag; and only when
+asked, because an older client reads anything after the protocol number as the version and gives up on a
+line past about 74 bytes.
+
+That this needs cm's own master to be keyed was found the hard way. **A session through a `ControlMaster` is
+forwarded the agent if and only if the master was opened with `ForwardAgent`**, and it is the master's agent
+that is forwarded, whatever the session asks for. Measured with OpenSSH 10.5 against a Linux host: a master
+opened with `ForwardAgent=no` gives a session asking for yes no `SSH_AUTH_SOCK` at all, and one opened with
+yes forwards to a session asking for no. cm's master for that host had been up eight hours when
+`ForwardAgent yes` was added to the user's config, and attached clients keep a master alive past
+`ControlPersist` indefinitely, so no session there ever saw an agent. Passing `-o ForwardAgent=yes` would
+have changed nothing.
+
+So an interactive remote attachment keys its master on `ssh -G` for the target, about 10ms and no network,
+plus the local `SSH_AUTH_SOCK`: a config change or another agent is a different master rather than a stale
+one, and the windows from one laptop still share one connection. A config that says `ForwardAgent no` keeps
+the ordinary shared master, since there is no agent for a stale one to be missing. An `--ssh-command` that
+is not plain ssh is not asked for `-G`, since `kitten ssh -G` may connect, and gets a connection of its own
+with `ControlPath=none`: 0.26 to 0.32s against 0.01s through a master, to a host on the same LAN.
+
+cm does not turn forwarding on. Whether a host gets the agent is the user's ssh config, as it is for a plain
+`ssh`, and a host without `ForwardAgent` gets a session with a link that leads nowhere.
 
 ### Why there is no gRPC implementation yet
 
