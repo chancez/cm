@@ -597,3 +597,21 @@ func TestApplyRemoteOffersTheForwardedAgent(t *testing.T) {
 		t.Error("a read-only attachment asked for an agent connection")
 	}
 }
+
+// A remote attachment records nothing that names this machine, so `cm get-env` on the far host does not
+// hand a shell this machine's sockets. It once gave a Linux shell macOS launchd's agent path.
+func TestApplyRemoteRecordsNothingLocal(t *testing.T) {
+	opts := client.Options{ClientEnv: map[string]string{
+		"TERM":            "xterm-kitty",
+		"KITTY_WINDOW_ID": "3",
+		"KITTY_LISTEN_ON": "unix:/tmp/kitty-1",
+		"SSH_AUTH_SOCK":   "/var/run/com.apple.launchd.x/Listeners",
+		"TERMINFO":        "/Applications/kitty.app/Contents/Resources/kitty/terminfo",
+	}}
+	applyRemote(&opts, &remoteDialer{target: remote.Target{Host: "work"}}, nil, nil, "laptop")
+
+	want := map[string]string{"TERM": "xterm-kitty", "KITTY_WINDOW_ID": "3", sessionenv.ClientHostVar: "laptop"}
+	if !maps.Equal(opts.ClientEnv, want) {
+		t.Errorf("ClientEnv = %v, want %v", opts.ClientEnv, want)
+	}
+}

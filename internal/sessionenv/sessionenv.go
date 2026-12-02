@@ -171,7 +171,9 @@ var NoInherit = []string{
 // at terminal descriptions it cannot read. And everything in DefaultCapture that names a socket --
 // KITTY_LISTEN_ON, SSH_AUTH_SOCK, DISPLAY -- is a local endpoint the remote cannot reach; a kitten inside a
 // remote session not being able to talk to this kitty is a known limit, and kitty's own ssh kitten is what
-// solves it for anyone who needs it.
+// solves it for anyone who needs it. The agent is the exception the server makes: a session created without
+// SSH_AUTH_SOCK is given its agent link, which leads to the forwarded agent of whichever client drives it.
+// See internal/sshagent.
 //
 // A trailing "*" matches by prefix.
 var CrossHostVars = []string{
@@ -181,6 +183,45 @@ var CrossHostVars = []string{
 	"TERM_PROGRAM_VERSION",
 	"LANG",
 	"LC_*",
+}
+
+// LocalOnlyVars lists the captured variables that name something on the client's own machine, which a
+// client on another machine does not record.
+//
+// DefaultCapture records them so a shell can follow its terminal, which works while client and session share
+// a machine. Across machines it hands the shell a path that is not there: `cm get-env` on a Linux host gave
+// SSH_AUTH_SOCK as macOS launchd's /var/run/com.apple.launchd.*/Listeners. Left unrecorded, the diff unsets
+// them instead, which is the right answer for a socket the shell cannot reach. SSH_AUTH_SOCK is then set
+// back by the server to the session's agent link, the one agent path on that machine that leads to this
+// client: see internal/sshagent.
+//
+// The SSH_ connection variables are here because they describe how this machine was reached, not how the
+// session was.
+var LocalOnlyVars = []string{
+	"TERMINFO",
+	"KITTY_LISTEN_ON",
+	"DISPLAY",
+	"WAYLAND_DISPLAY",
+	"SSH_AUTH_SOCK",
+	"SSH_CONNECTION",
+	"SSH_CLIENT",
+	"SSH_TTY",
+}
+
+// WithoutLocal returns captured variables less LocalOnlyVars, for a client recording them on another
+// machine. The input is not modified.
+func WithoutLocal(captured map[string]string) map[string]string {
+	if captured == nil {
+		return nil
+	}
+	local := NewMatcher(LocalOnlyVars)
+	out := make(map[string]string, len(captured))
+	for k, v := range captured {
+		if !local.Match(k) {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // CrossHost returns the environment a session created on another machine takes from this client.

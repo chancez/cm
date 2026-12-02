@@ -401,6 +401,10 @@ func applyRemote(opts *client.Options, dialer *remoteDialer, environ, env []stri
 	// what retires it: attaching the same session from the host itself records no client host, so the diff
 	// removes it rather than leaving a shell claiming to be watched from a machine that is no longer
 	// looking. See sessionenv.ClientHostVar and sessionenv.Compute.
+	//
+	// And what names something on this machine is not recorded at all, since the far shell cannot reach it.
+	// See sessionenv.LocalOnlyVars.
+	opts.ClientEnv = sessionenv.WithoutLocal(opts.ClientEnv)
 	if clientHost != "" {
 		if opts.ClientEnv == nil {
 			opts.ClientEnv = make(map[string]string, 1)
