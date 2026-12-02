@@ -55,10 +55,14 @@ func TestClientSurvivesAnOutageLongerThanTheOldBudget(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan error, 1)
+	type attached struct {
+		res Result
+		err error
+	}
+	done := make(chan attached, 1)
 	go func() {
-		_, aerr := Attach(ctx, tty, opts)
-		done <- aerr
+		res, aerr := Attach(ctx, tty, opts)
+		done <- attached{res, aerr}
 	}()
 
 	// Let it connect once, so it is past the never-connected path and into the retry loop.
@@ -71,10 +75,10 @@ func TestClientSurvivesAnOutageLongerThanTheOldBudget(t *testing.T) {
 
 	// Still running, which is the property under test.
 	select {
-	case aerr := <-done:
+	case a := <-done:
 		t.Fatalf("Attach() returned %v during a %s outage, want it still retrying.\n"+
 			"Giving up discards a terminal whose shell is alive: the shim holds the pty, so a slow server "+
-			"is a reason to wait rather than to close a window someone is using.", aerr, oldBudget)
+			"is a reason to wait rather than to close a window someone is using.", a.err, oldBudget)
 	default:
 	}
 
@@ -84,11 +88,14 @@ func TestClientSurvivesAnOutageLongerThanTheOldBudget(t *testing.T) {
 	serveStubOn(t, socket, &svc)
 	waitFor(t, 15*time.Second, func() bool { return svc.connections() > before })
 
+	// The stub drops every attachment as it opens, so the cancel lands either between connections, where the
+	// wait reports it, or inside one, which detaches so the server logs a deliberate exit. Expecting only the
+	// first failed in the Linux image whenever the cancel caught the client connected.
 	cancel()
 	select {
-	case aerr := <-done:
-		if !errors.Is(aerr, context.Canceled) {
-			t.Errorf("Attach() error = %v, want context.Canceled once cancelled", aerr)
+	case a := <-done:
+		if !errors.Is(a.err, context.Canceled) && (a.err != nil || !a.res.Detached) {
+			t.Errorf("Attach() = %+v, %v, want context.Canceled or a detach once cancelled", a.res, a.err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Error("Attach() did not return after cancellation")
