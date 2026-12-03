@@ -1083,6 +1083,9 @@ func TestRunSessionDetachesOnContextCancel(t *testing.T) {
 	h.stream.waitForRequests(t, 1)
 
 	cancel()
+	// Acknowledged only once asked. Answering straight after cancel let the acknowledgement reach the client
+	// before it had sent its Detach, which ended the session with none sent: 5 failures in 200 under -race.
+	h.stream.waitForDetach(t)
 	h.stream.detached()
 
 	if oc := <-done; oc != outcomeDone {
