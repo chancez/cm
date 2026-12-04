@@ -769,6 +769,7 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 		outcome, err := runSession(
 			ctx, tty, cl, opts, ref, lastRef, &result, &resumeFrom, &pending, winch, in, &gfxProbe,
 			nesting)
+		gone := outcome == outcomeReconnect && result.SessionID != "" && isSessionNotFound(err)
 		conn.Close()
 		endConn()
 		log.Debug("connection ended", "outcome", outcome, "error", err)
@@ -853,6 +854,15 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			if result.SessionID == "" && err != nil && !transport.IsClosed(err) {
 				return result, err
 			}
+			// A server that answers and has no record of the session is not an outage: the record outlives
+			// the shell until it expires, so nothing brings it back. Seen after a remote VM was destroyed
+			// and recreated under the same ssh alias: every window on it asked the new server for an ID
+			// only the old one had, every 250ms, indefinitely, with nothing on screen to say why.
+			if gone {
+				notice.clear()
+				log.Info("the server has no record of the session", "session_id", result.SessionID)
+				return result, &SessionGoneError{Session: result.Session, ID: result.SessionID}
+			}
 			// By ID from here on, which is what makes a reconnect a return to one particular session
 			// rather than a fresh request for whatever a name points at now.
 			if result.SessionID != "" {
@@ -868,6 +878,27 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			}
 		}
 	}
+}
+
+// SessionGoneError is a reconnect refused because the server has no record of the session it was attached
+// to: removed while this client was away, or held by a server whose database has since been replaced.
+type SessionGoneError struct {
+	// Session is what the session was called, and ID its identity on the server that had it.
+	Session string
+	ID      string
+}
+
+func (e *SessionGoneError) Error() string {
+	return fmt.Sprintf("session %s (%s) is gone: the server has no record of it",
+		e.Session, paths.FormatSessionID(e.ID))
+}
+
+// isSessionNotFound reports whether err is the server saying a session ID names no record.
+//
+// Matched on the message, for the reason transport.IsClosed is: ttrpc carries an error across the socket as
+// a string. The text is store.ErrNotFound's, which every build of the server reports an unknown ID with.
+func isSessionNotFound(err error) bool {
+	return err != nil && strings.HasSuffix(err.Error(), "session not found")
 }
 
 // outageState tracks one disconnection, so the reconnect loop can wait indefinitely without either
