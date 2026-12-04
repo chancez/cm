@@ -680,6 +680,7 @@ connection_persist = "30s"
 address = "ssh://me@server.lan:2222/home/me/.local/bin/cm"
 ssh_command = "ssh -F /etc/other"
 connection_persist = "0s"
+local_forwards = ["3000", "5433:db.internal:5432"]
 `))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -694,6 +695,10 @@ connection_persist = "0s"
 			Target:            remote.Target{User: "me", Host: "server.lan", Port: 2222, Command: "/home/me/.local/bin/cm"},
 			SSHCommand:        "ssh -F /etc/other",
 			ConnectionPersist: 0,
+			LocalForwards: []remote.LocalForward{
+				{Port: 3000, Host: "localhost", HostPort: 3000},
+				{Port: 5433, Host: "db.internal", HostPort: 5432},
+			},
 		},
 		// An empty table is the name as an ssh alias, with [remote]'s settings.
 		{
@@ -727,6 +732,7 @@ func TestRemotesRefuses(t *testing.T) {
 		{name: "a name with a colon", body: "[remote.hosts.\"a:b\"]\n"},
 		{name: "a bad address", body: "[remote.hosts.x]\naddress = \"http://x\"\n"},
 		{name: "a bad persist", body: "[remote.hosts.x]\nconnection_persist = \"soon\"\n"},
+		{name: "a bad local forward", body: "[remote.hosts.x]\nlocal_forwards = [\"3000:3000\"]\n"},
 		{name: "a bad local name", body: "[remote]\nlocal_name = \"a:b\"\n"},
 	} {
 		cfg, err := Load(writeConfig(t, tc.body))

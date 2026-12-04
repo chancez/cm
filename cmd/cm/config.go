@@ -110,6 +110,8 @@ type configRemoteJSON struct {
 	Address           string `json:"address"`
 	SSHCommand        string `json:"ssh_command"`
 	ConnectionPersist string `json:"connection_persist"`
+	// LocalForwards are spelled in full, the way `cm forward --cancel` has to name them.
+	LocalForwards []string `json:"local_forwards"`
 }
 
 func runConfig(cmd *cobra.Command, g *globals, asJSON bool) error {
@@ -150,11 +152,16 @@ func runConfig(cmd *cobra.Command, g *globals, asJSON bool) error {
 	}
 	remoteHosts := make([]configRemoteJSON, 0, len(remotes))
 	for _, r := range remotes {
+		forwards := make([]string, 0, len(r.LocalForwards))
+		for _, f := range r.LocalForwards {
+			forwards = append(forwards, f.String())
+		}
 		remoteHosts = append(remoteHosts, configRemoteJSON{
 			Name:              r.Name,
 			Address:           r.Target.String(),
 			SSHCommand:        remoteSSHCommandOrDefault(r.SSHCommand),
 			ConnectionPersist: persistOrOff(r.ConnectionPersist),
+			LocalForwards:     forwards,
 		})
 	}
 	flightWindow, err := cfg.FlightWindow()
@@ -322,6 +329,9 @@ func runConfig(cmd *cobra.Command, g *globals, asJSON bool) error {
 	fmt.Fprintf(os.Stdout, "remote.local_name         %s\n", out.RemoteLocalName)
 	for _, h := range out.RemoteHosts {
 		fmt.Fprintf(os.Stdout, "remote.hosts.%s %s (%s, sharing %s)\n", h.Name, h.Address, h.SSHCommand, h.ConnectionPersist)
+		if len(h.LocalForwards) > 0 {
+			fmt.Fprintf(os.Stdout, "remote.hosts.%s.local_forwards %s\n", h.Name, strings.Join(h.LocalForwards, " "))
+		}
 	}
 	fmt.Fprintf(os.Stdout, "env capture               %s\n", strings.Join(out.EnvCapture, " "))
 	if len(out.UnknownSettings) > 0 {

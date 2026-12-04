@@ -224,6 +224,13 @@ type RemoteHostConfig struct {
 	// SSHCommand and ConnectionPersist override [remote]'s for this host.
 	SSHCommand        string `toml:"ssh_command"`
 	ConnectionPersist string `toml:"connection_persist"`
+	// LocalForwards are ports on the far end to make reachable on this machine, each a port or
+	// port:host:hostport as remote.ParseLocalForward reads them, applied for as long as a client to this host
+	// is attached from here.
+	//
+	// Per host and nowhere else: a port binds once per machine, so the same forward to every host could
+	// hold for at most one of them.
+	LocalForwards []string `toml:"local_forwards"`
 }
 
 // OverlayConfig is how the overlay is drawn.
@@ -921,6 +928,8 @@ type NamedRemote struct {
 	SSHCommand string
 	// ConnectionPersist is the host's own, else [remote]'s.
 	ConnectionPersist time.Duration
+	// LocalForwards are the host's local_forwards, parsed.
+	LocalForwards []remote.LocalForward
 }
 
 // LocalName is this machine's name in a qualified reference: remote.local_name, else the short hostname,
@@ -995,6 +1004,13 @@ func (c *Config) Remotes() ([]NamedRemote, error) {
 					"remote.hosts.%s.connection_persist cannot be negative, got %q", name, h.ConnectionPersist)
 			}
 			r.ConnectionPersist = d
+		}
+		for i, spec := range h.LocalForwards {
+			f, err := remote.ParseLocalForward(spec)
+			if err != nil {
+				return nil, fmt.Errorf("remote.hosts.%s.local_forwards[%d]: %w", name, i, err)
+			}
+			r.LocalForwards = append(r.LocalForwards, f)
 		}
 		out = append(out, r)
 	}
