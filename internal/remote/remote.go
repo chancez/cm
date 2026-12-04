@@ -316,35 +316,7 @@ func (t Target) SSHHost() string {
 // ProxyCommand returns the program and arguments that connect to this target's cm server.
 func (t Target) ProxyCommand(d Dialing) (string, []string) {
 	name, args := d.program()
-	args = append(args,
-		// No pty, and said here rather than relied on. A command over ssh gets none by default, but
-		// RequestTTY in a user's config overrides that default, and a pty would translate this protocol's
-		// bytes: \n becomes \r\n on the way through a terminal line discipline, which corrupts every
-		// message rather than failing cleanly.
-		"-T",
-		// No escape character, for a reason that is rare and catastrophic rather than likely. ssh watches
-		// for ~ after a newline and acts on what follows, and this stream is arbitrary binary, so a message
-		// containing "\n~." would kill the connection from inside. Escapes are inactive without a pty,
-		// which -T already ensures, so this is the second lock on the same door.
-		"-e", "none",
-		// Non-interactive, because a prompt from ssh is a disaster in this position rather than a
-		// convenience. A passphrase or password prompt reads and writes /dev/tty directly, bypassing the
-		// pipes and landing on the terminal an attached client is painting. Failing instead is recoverable:
-		// the message says what happened, and one `ssh host true` by hand unlocks the key for the agent.
-		"-o", "BatchMode=yes",
-		// So a link that goes away is an error rather than a hang. Without this a connection dropped by a
-		// NAT or a sleeping laptop stays open as far as this end is concerned, and the client sits in an
-		// attachment that looks live and answers nothing. With it, ssh gives up after three missed probes
-		// and the client's reconnect loop takes over, which is the behavior a server restart already has.
-		"-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=3",
-		// So a host that is down fails one attempt quickly rather than ending the retrying. A powered-off
-		// host drops the SYN, and the kernel's own connect timeout is 75s on darwin, cut to 30s here only by
-		// the proxy's banner timeout. Measured against a blackholed address: 75.07s without, 10.06s with.
-		// The client's reconnect loop still retries without limit, so the host coming back is noticed
-		// within about 11s rather than 31s.
-		"-o", "ConnectTimeout=10",
-	)
+	args = append(args, linkOptions()...)
 	// One shared connection per target, reused by every cm command and kept for a while after the last one.
 	// Every cm command against a remote is an ssh, so without this each pays a fresh connection: 120 to
 	// 150ms against 10 to 30ms, measured on loopback, where a real host's handshake is slower still.
@@ -393,6 +365,39 @@ func (t Target) ProxyCommand(d Dialing) (string, []string) {
 		args = append(args, "--start")
 	}
 	return name, args
+}
+
+// linkOptions are the ssh options every connection cm makes to a remote carries, whatever it is for.
+func linkOptions() []string {
+	return []string{
+		// No pty, and said here rather than relied on. A command over ssh gets none by default, but
+		// RequestTTY in a user's config overrides that default, and a pty would translate this protocol's
+		// bytes: \n becomes \r\n on the way through a terminal line discipline, which corrupts every
+		// message rather than failing cleanly.
+		"-T",
+		// No escape character, for a reason that is rare and catastrophic rather than likely. ssh watches
+		// for ~ after a newline and acts on what follows, and this stream is arbitrary binary, so a message
+		// containing "\n~." would kill the connection from inside. Escapes are inactive without a pty,
+		// which -T already ensures, so this is the second lock on the same door.
+		"-e", "none",
+		// Non-interactive, because a prompt from ssh is a disaster in this position rather than a
+		// convenience. A passphrase or password prompt reads and writes /dev/tty directly, bypassing the
+		// pipes and landing on the terminal an attached client is painting. Failing instead is recoverable:
+		// the message says what happened, and one `ssh host true` by hand unlocks the key for the agent.
+		"-o", "BatchMode=yes",
+		// So a link that goes away is an error rather than a hang. Without this a connection dropped by a
+		// NAT or a sleeping laptop stays open as far as this end is concerned, and the client sits in an
+		// attachment that looks live and answers nothing. With it, ssh gives up after three missed probes
+		// and the client's reconnect loop takes over, which is the behavior a server restart already has.
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+		// So a host that is down fails one attempt quickly rather than ending the retrying. A powered-off
+		// host drops the SYN, and the kernel's own connect timeout is 75s on darwin, cut to 30s here only by
+		// the proxy's banner timeout. Measured against a blackholed address: 75.07s without, 10.06s with.
+		// The client's reconnect loop still retries without limit, so the host coming back is noticed
+		// within about 11s rather than 31s.
+		"-o", "ConnectTimeout=10",
+	}
 }
 
 // Suggestion renders the ssh command a user would type to run cm on this target themselves.
