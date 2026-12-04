@@ -257,3 +257,85 @@ func outageAttachOpts(t *testing.T, socket string) (*TTY, *os.File, Options) {
 	}
 	return tty, inW, Options{Session: "test", SocketPath: socket}
 }
+
+// A connection made after an outage stays up once the dial has returned.
+//
+// Observed: two remote clients that had waited out a laptop's sleep re-attached every two seconds for as
+// long as they ran, and the server kept the attachment each one left behind, forwarded sockets and all.
+// The dial that ends an outage runs under outageInput.during, which cancels its context on the way out,
+// and a remote connection is an ssh process whose life that context bounds, so every connection was killed
+// the moment it was made. The Dial here ties the connection to its context the way transport.DialCommand
+// does.
+func TestAConnectionMadeDuringAnOutageOutlivesTheDial(t *testing.T) {
+	dir, err := os.MkdirTemp("", "cmc")
+	if err != nil {
+		t.Fatalf("MkdirTemp() error = %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
+
+	var svc stubService
+	svc.handle = func(n int, srv serverv1.Server_AttachServer) error {
+		if err := sendOpened(srv, "t", 0); err != nil {
+			return err
+		}
+		if n == 1 {
+			// Dropped at once, so the next dial is made during an outage.
+			return nil
+		}
+		for {
+			req, err := srv.Recv()
+			if err != nil {
+				return err
+			}
+			if req.GetDetach() != nil {
+				return nil
+			}
+		}
+	}
+	serveStubOn(t, socket, &svc)
+
+	tty, keys, opts := outageAttachOpts(t, socket)
+	var dials atomic.Int32
+	opts.Dial = func(ctx context.Context) (transport.Conn, serverv1.ServerClient, error) {
+		dials.Add(1)
+		conn, cl, err := transport.DialServer(socket)
+		if err != nil {
+			return nil, nil, err
+		}
+		context.AfterFunc(ctx, func() { conn.Close() })
+		return conn, cl, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type attached struct {
+		result Result
+		err    error
+	}
+	done := make(chan attached, 1)
+	go func() {
+		result, err := Attach(ctx, tty, opts)
+		done <- attached{result, err}
+	}()
+
+	waitFor(t, 5*time.Second, func() bool { return svc.connections() >= 2 })
+	// Long enough for several more attempts if the second connection had been closed under the client.
+	time.Sleep(10 * reconnectInterval)
+	if got := dials.Load(); got != 2 {
+		t.Errorf("dialled %d times, want 2: the connection made after the outage did not stay up", got)
+	}
+
+	if _, err := keys.Write([]byte{0x1c}); err != nil {
+		t.Fatalf("writing the detach key: %v", err)
+	}
+	select {
+	case got := <-done:
+		want := attached{result: Result{Session: "t", Detached: true}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Attach() = %+v, want %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Attach() did not return after the detach key was pressed")
+	}
+}

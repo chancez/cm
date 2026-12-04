@@ -667,7 +667,27 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			cl   serverv1.ServerClient
 			err  error
 		)
-		dial := func(ctx context.Context) { conn, cl, err = opts.connect(ctx) }
+		// The connection lives on ctx, the attachment's, while dctx can only abandon the dial in progress. A
+		// remote connection is an ssh whose life its context bounds, and the dial that ends an outage runs
+		// under outageInput.during, which cancels its context on the way out: dialled with that, every
+		// connection made after an outage was killed the moment it was made, and two clients that had waited
+		// out a laptop's sleep re-attached every two seconds from then on.
+		var endConn context.CancelFunc
+		dial := func(dctx context.Context) {
+			life, abandon := context.WithCancel(ctx)
+			stop := context.AfterFunc(dctx, abandon)
+			conn, cl, err = opts.connect(life)
+			if !stop() && err == nil {
+				// Abandoned as it completed. Closed rather than handed on with its context already cancelled.
+				conn.Close()
+				conn, cl, err = nil, nil, dctx.Err()
+			}
+			if err != nil {
+				abandon()
+				return
+			}
+			endConn = abandon
+		}
 		if outage.waited() > 0 {
 			// Read during the dial too, which is what a dead remote needs: one attempt can take as long as
 			// ssh takes to give up connecting, and a detach key read only between attempts would wait that long.
@@ -734,6 +754,8 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			ctx, tty, cl, opts, ref, lastRef, &result, &resumeFrom, &pending, winch, in, &gfxProbe,
 			nesting)
 		conn.Close()
+		endConn()
+		log.Debug("connection ended", "outcome", outcome, "error", err)
 
 		switch outcome {
 		case outcomeSwitch:
