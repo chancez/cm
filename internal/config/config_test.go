@@ -903,3 +903,65 @@ func TestConfigEnvReadsNoConfD(t *testing.T) {
 		t.Errorf("Files() = %q, want %q", got, want)
 	}
 }
+
+// A forward applies to the remotes its hosts name, by either name a remote goes by, or to every remote
+// when it names none, with ~/ resolved against this machine's home.
+func TestRemoteForwards(t *testing.T) {
+	t.Setenv("HOME", "/Users/me")
+	cfg, err := Load(writeConfig(t, `
+[[remote.forward]]
+env = "FNOX_FORWARD_SOCK"
+socket = "~/.cache/fnox/forward.sock"
+hosts = ["chancez-dev"]
+
+[[remote.forward]]
+env = "GPG_AGENT_SOCK"
+socket = "/Users/me/.gnupg/S.gpg-agent.extra"
+`))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if unknown := cfg.UnknownSettings(); len(unknown) > 0 {
+		t.Errorf("UnknownSettings() = %q, want none", unknown)
+	}
+
+	got, err := cfg.RemoteForwards("chancez-dev", "chancez-dev.example")
+	if err != nil {
+		t.Fatalf("RemoteForwards() error = %v", err)
+	}
+	want := []SocketForward{
+		{Env: "FNOX_FORWARD_SOCK", Socket: "/Users/me/.cache/fnox/forward.sock"},
+		{Env: "GPG_AGENT_SOCK", Socket: "/Users/me/.gnupg/S.gpg-agent.extra"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RemoteForwards(chancez-dev) = %+v, want %+v", got, want)
+	}
+
+	got, err = cfg.RemoteForwards("", "white")
+	if err != nil {
+		t.Fatalf("RemoteForwards() error = %v", err)
+	}
+	want = []SocketForward{{Env: "GPG_AGENT_SOCK", Socket: "/Users/me/.gnupg/S.gpg-agent.extra"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RemoteForwards(white) = %+v, want %+v", got, want)
+	}
+}
+
+func TestRemoteForwardsRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "a bad variable", body: "[[remote.forward]]\nenv = \"A-B\"\nsocket = \"/x.sock\"\n"},
+		{name: "the agent", body: "[[remote.forward]]\nenv = \"SSH_AUTH_SOCK\"\nsocket = \"/x.sock\"\n"},
+		{name: "a relative socket", body: "[[remote.forward]]\nenv = \"A\"\nsocket = \"x.sock\"\n"},
+	} {
+		cfg, err := Load(writeConfig(t, tc.body))
+		if err != nil {
+			t.Fatalf("%s: Load() error = %v", tc.name, err)
+		}
+		if got, err := cfg.RemoteForwards("x"); err == nil {
+			t.Errorf("%s: RemoteForwards() = %+v, want an error", tc.name, got)
+		}
+	}
+}

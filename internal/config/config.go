@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -185,6 +186,34 @@ type RemoteConfig struct {
 
 	// Hosts are the remotes this machine knows by name, keyed by that name.
 	Hosts map[string]RemoteHostConfig `toml:"hosts"`
+
+	// Forwards are unix sockets on this machine an interactive attachment brings to a session on another
+	// host, `[[remote.forward]]` in the file. See RemoteForwards.
+	Forwards []RemoteForwardConfig `toml:"forward"`
+}
+
+// RemoteForwardConfig is one socket to forward to sessions on other hosts.
+//
+// A list of sockets and variables rather than knowledge of any one program, because the mechanism has
+// nothing program-specific in it: a socket here, `ssh -R` to the far end, and a variable there naming it.
+// fnox's `forward serve` was the reason for it, and gpg-agent's extra socket has the same shape. The ssh
+// agent is not one of these: ssh forwards it itself, through ForwardAgent.
+type RemoteForwardConfig struct {
+	// Env is the variable a program on the far end finds the socket through, FNOX_FORWARD_SOCK for fnox.
+	Env string `toml:"env"`
+	// Socket is the socket on this machine, absolute or starting with ~/.
+	Socket string `toml:"socket"`
+	// Hosts limits the forward to these remotes, by [remote.hosts] name or ssh host. Empty forwards it to
+	// every remote, which for a secrets socket is every host able to read the secrets it serves.
+	Hosts []string `toml:"hosts"`
+}
+
+// SocketForward is a RemoteForwardConfig resolved for one remote.
+type SocketForward struct {
+	// Env is the variable naming the socket on the far end.
+	Env string
+	// Socket is the absolute path of the socket on this machine.
+	Socket string
 }
 
 // RemoteHostConfig is one named remote. Every field is optional: an empty table makes the name an ssh alias.
@@ -846,6 +875,42 @@ func (c *Config) RemoteConnectionPersist() (time.Duration, error) {
 			"remote.connection_persist cannot be negative, got %q", c.Remote.ConnectionPersist)
 	}
 	return d, nil
+}
+
+// forwardEnv is what a forward's variable may be: a portable environment variable name.
+var forwardEnv = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// RemoteForwards returns the sockets to forward to a remote known by any of names, which are the
+// [remote.hosts] name when it has one and the ssh host. An entry with no hosts applies to every remote.
+//
+// A malformed entry is an error rather than skipped, since a forward that silently does not happen is
+// found only when something on the far end fails to read a secret.
+func (c *Config) RemoteForwards(names ...string) ([]SocketForward, error) {
+	var out []SocketForward
+	for i, f := range c.Remote.Forwards {
+		switch {
+		case !forwardEnv.MatchString(f.Env):
+			return nil, fmt.Errorf("remote.forward[%d].env: %q is not a variable name", i, f.Env)
+		case f.Env == "SSH_AUTH_SOCK":
+			return nil, fmt.Errorf("remote.forward[%d].env: the ssh agent is forwarded by ssh's ForwardAgent", i)
+		}
+		socket := f.Socket
+		if rest, ok := strings.CutPrefix(socket, "~/"); ok {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, fmt.Errorf("remote.forward[%d].socket: %w", i, err)
+			}
+			socket = filepath.Join(home, rest)
+		}
+		if !filepath.IsAbs(socket) {
+			return nil, fmt.Errorf("remote.forward[%d].socket: %q is not an absolute path", i, f.Socket)
+		}
+		if len(f.Hosts) > 0 && !slices.ContainsFunc(names, func(n string) bool { return n != "" && slices.Contains(f.Hosts, n) }) {
+			continue
+		}
+		out = append(out, SocketForward{Env: f.Env, Socket: socket})
+	}
+	return out, nil
 }
 
 // NamedRemote is a remote from [remote.hosts], resolved.
