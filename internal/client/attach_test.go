@@ -26,6 +26,8 @@ import (
 type stubService struct {
 	// handle runs one attachment. Called once per connection, with the connection's ordinal.
 	handle func(n int, srv serverv1.Server_AttachServer) error
+	// status answers Status. Nil for a test that expects the client never to ask.
+	status *serverv1.StatusResponse
 
 	mu sync.Mutex
 	// opens records the Open message from each connection, so a test can assert what the client asked for
@@ -152,7 +154,10 @@ func (s *stubService) Doctor(
 func (s *stubService) Status(
 	context.Context, *serverv1.StatusRequest,
 ) (*serverv1.StatusResponse, error) {
-	panic("unused")
+	if s.status == nil {
+		panic("unused")
+	}
+	return s.status, nil
 }
 func (s *stubService) Shutdown(
 	context.Context, *serverv1.ShutdownRequest,

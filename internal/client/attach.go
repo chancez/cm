@@ -473,6 +473,10 @@ type Result struct {
 	// Shelved is true when the session ended because `cm shelve` ended it. Exited is set too. A client on a
 	// terminal does not return with it, since it offers a restore instead: see shelvedNotice.
 	Shelved bool
+
+	// storeInstance is the database that issued SessionID, as Opened reported it. Empty from a server
+	// predating it. See sessionReplaced.
+	storeInstance string
 }
 
 // readsTerminal reports whether anything in this attachment will consume a keystroke.
@@ -600,6 +604,11 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 	// ref is what each attempt asks for. It starts as whatever the caller gave, so the first Open is the
 	// request the user made, and becomes an ID or a switch target as the loop learns better.
 	ref := opts.Session
+	// named is the last name this window asked for, empty while it was asked for by ID. What a session lost
+	// with its server's database is started again by, since a window restored from its saved state would
+	// ask for the same name. Not the name Opened reports, which describes the session rather than the
+	// request and can be an ID.
+	named := sessionName(ref)
 	// lastRef is the session this window was on before ref, which is what the overlay's l goes back to.
 	//
 	// Here rather than in the overlay because the overlay is rebuilt per connection and this outlives one,
@@ -770,6 +779,8 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			ctx, tty, cl, opts, ref, lastRef, &result, &resumeFrom, &pending, winch, in, &gfxProbe,
 			nesting)
 		gone := outcome == outcomeReconnect && result.SessionID != "" && isSessionNotFound(err)
+		// Asked before the connection closes, since the answer has to come from the server that refused.
+		replaced := gone && sessionReplaced(ctx, cl, result.storeInstance)
 		conn.Close()
 		endConn()
 		log.Debug("connection ended", "outcome", outcome, "error", err)
@@ -787,6 +798,7 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			// Nothing is restored or re-rawed, so the screen goes straight from one session to the other,
 			// and `ps` keeps showing the command this window was started with.
 			ref = result.SwitchTo
+			named = sessionName(ref)
 			// The position belongs to the session being left, and two sessions do not share a numbering,
 			// so the new one is repainted from its own screen rather than resumed.
 			resumeFrom = nil
@@ -859,6 +871,20 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			// and recreated under the same ssh alias: every window on it asked the new server for an ID
 			// only the old one had, every 250ms, indefinitely, with nothing on screen to say why.
 			if gone {
+				// A different database means the session was lost rather than ended: the host's cm state
+				// was replaced under this window, as recreating a VM under the same ssh alias does. The
+				// window asked for the session by name, so it is asked for by name again, which creates it
+				// there just as attaching from a restored window would. Only by name, since an ID is never
+				// created, and never for a follower, which must not start a shell it was only watching.
+				if replaced && named != "" && !opts.ReadOnly {
+					log.Info("the server's database was replaced; starting the session again by name",
+						"name", named, "old_session_id", result.SessionID)
+					ref = named
+					// A fresh shell: no position to resume from, and nothing typed for the old one.
+					resumeFrom = nil
+					pending = pending[:0]
+					continue
+				}
 				notice.clear()
 				log.Info("the server has no record of the session", "session_id", result.SessionID)
 				return result, &SessionGoneError{Session: result.Session, ID: result.SessionID}
@@ -891,6 +917,30 @@ type SessionGoneError struct {
 func (e *SessionGoneError) Error() string {
 	return fmt.Sprintf("session %s (%s) is gone: the server has no record of it",
 		e.Session, paths.FormatSessionID(e.ID))
+}
+
+// sessionName is ref when it is a name, and empty when it is an ID.
+func sessionName(ref string) string {
+	if _, isID := paths.SessionRef(ref); isID {
+		return ""
+	}
+	return ref
+}
+
+// sessionReplaced reports whether the server cl reaches holds a different database than the one that issued
+// the session, whose instance was issuedBy.
+//
+// False when either side does not say, which is a server predating instances: ending the attachment is
+// right for a session removed from a server that is still the same one, and starting a shell nobody asked
+// for is not, so an unknown answer takes the cautious branch.
+func sessionReplaced(ctx context.Context, cl serverv1.ServerClient, issuedBy string) bool {
+	if issuedBy == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	st, err := cl.Status(ctx, &serverv1.StatusRequest{})
+	return err == nil && st.StoreInstance != "" && st.StoreInstance != issuedBy
 }
 
 // isSessionNotFound reports whether err is the server saying a session ID names no record.
@@ -1123,6 +1173,7 @@ func runSession(
 	}
 	result.Session = opened.Session
 	result.SessionID = opened.SessionId
+	result.storeInstance = opened.StoreInstance
 	// Now that the session has a name, say it. The announcement made before this connection carried the
 	// reference this attempt asked with, which for a pick out of `cm tui` is an ID, and an ID is what a
 	// person reading the parent's location cannot use. Silent unless it changed.
