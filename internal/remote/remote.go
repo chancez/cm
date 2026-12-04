@@ -6,6 +6,7 @@
 package remote
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -250,6 +251,32 @@ type Dialing struct {
 	Dedicated bool
 	// ReportAgent asks the proxy to name the agent forwarded for this connection. See ReportAgentEnv.
 	ReportAgent bool
+
+	// Forwards are unix sockets on this machine to bring to the far end with `ssh -R`, for the session the
+	// connection attaches to. A connection carrying any is Dedicated whatever else is asked: a forward
+	// requested through a master is set up by the master and lives as long as it does, which can be long
+	// after this connection and on a master another client opened.
+	Forwards []Forward
+}
+
+// Forward is one `ssh -R remote:local` stream-local forward.
+type Forward struct {
+	// Remote is the socket path sshd binds on the far end. See ForwardPath.
+	Remote string
+	// Local is the socket on this machine that connections to Remote reach.
+	Local string
+}
+
+// ForwardPath returns a fresh path on the far end for a forwarded socket.
+//
+// Fresh per connection because sshd leaves a forward's socket file behind when the connection ends, and
+// with `StreamLocalBindUnlink no`, sshd's default, it refuses to bind an existing
+// path. In /tmp because a client cannot know any other directory on a host before connecting to it, and an
+// absolute path is required. sshd creates the socket with StreamLocalBindMask, 0177 by default, so only
+// this user can connect; the random name keeps another user from binding the path first, and the far
+// server checks the owner before following it regardless.
+func ForwardPath() string {
+	return "/tmp/cm-fwd-" + rand.Text()[:16] + ".sock"
 }
 
 // program returns the command to run and any arguments that belong to it.
@@ -330,7 +357,15 @@ func (t Target) ProxyCommand(d Dialing) (string, []string) {
 	// rather than joining theirs. Deliberate: finding theirs means parsing their config or paying an `ssh -G`
 	// on every invocation, and a second master for one host costs a process, while guessing wrong costs
 	// correctness. Whoever wants only theirs can pass an empty controlDir.
-	if d.Dedicated {
+	if len(d.Forwards) > 0 {
+		// A forward that fails, a host refusing stream-local forwarding or a path already taken, costs the
+		// session that one socket and must not cost the attachment, whatever the user's config says.
+		args = append(args, "-o", "ExitOnForwardFailure=no")
+		for _, f := range d.Forwards {
+			args = append(args, "-R", f.Remote+":"+f.Local)
+		}
+	}
+	if d.Dedicated || len(d.Forwards) > 0 {
 		args = append(args, "-o", "ControlPath=none")
 	} else if path := t.controlPath(d.ControlDir, d.ControlKey); path != "" && d.ControlPersist > 0 {
 		args = append(args,

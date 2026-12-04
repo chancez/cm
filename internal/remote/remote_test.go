@@ -2,6 +2,7 @@ package remote
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -419,5 +420,49 @@ func TestConfigCommand(t *testing.T) {
 					name, args, ok, tt.wantName, tt.wantArgs, tt.wantOK)
 			}
 		})
+	}
+}
+
+// A forward travels as -R on a connection of its own, never through a master, which would set it up for its
+// own lifetime rather than this connection's. A forward failing must not end the connection either.
+func TestProxyCommandWithForwards(t *testing.T) {
+	target := Target{Host: "work"}
+	_, args := target.ProxyCommand(Dialing{
+		ControlDir:     "/tmp/cmtest",
+		ControlPersist: DefaultControlPersist,
+		ControlKey:     "key",
+		Forwards: []Forward{
+			{Remote: "/tmp/cm-fwd-a.sock", Local: "/Users/me/.fnox/forward.sock"},
+			{Remote: "/tmp/cm-fwd-b.sock", Local: "/Users/me/.gnupg/S.gpg-agent.extra"},
+		},
+	})
+	want := []string{
+		"-T",
+		"-e", "none",
+		"-o", "BatchMode=yes",
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ConnectTimeout=10",
+		"-o", "ExitOnForwardFailure=no",
+		"-R", "/tmp/cm-fwd-a.sock:/Users/me/.fnox/forward.sock",
+		"-R", "/tmp/cm-fwd-b.sock:/Users/me/.gnupg/S.gpg-agent.extra",
+		"-o", "ControlPath=none",
+		"work",
+		"--", "cm", "server", "proxy",
+	}
+	if !reflect.DeepEqual(args, want) {
+		t.Errorf("args =\n%q\nwant\n%q", args, want)
+	}
+}
+
+// Each call names a different path, since sshd will not bind one it left behind, and every path fits a unix
+// socket with room for a long one on the far end.
+func TestForwardPath(t *testing.T) {
+	a, b := ForwardPath(), ForwardPath()
+	if a == b {
+		t.Errorf("ForwardPath() returned %q twice", a)
+	}
+	if !regexp.MustCompile(`^/tmp/cm-fwd-[A-Z2-7]{16}\.sock$`).MatchString(a) {
+		t.Errorf("ForwardPath() = %q, want /tmp/cm-fwd-<16 base32>.sock", a)
 	}
 }
