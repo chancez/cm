@@ -111,7 +111,7 @@ answer completes nothing rather than holding the prompt.
 cm forward dev 3000                    # dev's localhost:3000 at localhost:3000 here
 cm forward dev 8080:3000               # dev's localhost:3000 at localhost:8080 here
 cm forward dev 5433:db.internal:5432   # db.internal:5432 as dev resolves it
-cm forward --cancel dev 3000
+cm forward --cancel dev 8080           # whatever cm forwarded to localhost:8080
 ```
 
 `ssh -L` on cm's shared connection to the host, for a port found while working. `PORT:HOSTPORT` is not
@@ -121,6 +121,10 @@ go in its `local_forwards` (docs/config.md). Run here, not in the remote session
 machine. A forward lasts while any client to the host is attached from here, and for
 `connection_persist` after the last one detaches, so with nothing attached it lasts only that long. A port
 already in use here fails the command, and the others given with it are still set up.
+
+A bare port given to `--cancel` is the local port, and cancels whatever cm forwarded there, from the command
+line or from `local_forwards`. ssh cancels a forward only when given it exactly as it was added, so cm keeps
+the full spec of each forward it added in a file beside the control socket.
 
 ## Attaching with a command
 

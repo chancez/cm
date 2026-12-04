@@ -27,6 +27,8 @@ type sharedHold struct {
 	dialing  remote.Dialing
 	forwards []remote.LocalForward
 	log      *slog.Logger
+	// record is where forwards that were set up are written down. See forwardRecord.
+	record forwardRecord
 
 	// run runs a short ssh command and returns what it printed. Nil runs it for real; a test supplies one.
 	run func(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -81,12 +83,19 @@ func (h *sharedHold) establish() {
 		done()
 		return
 	}
+	var added []remote.LocalForward
 	for _, f := range h.forwards {
 		name, args, _ := h.target.ForwardCommand(h.dialing, f)
 		// One failure is that port alone, most often one already in use here, and the others still go.
 		if out, err := h.runStep(name, args); err != nil {
 			h.log.Warn("local forward not set up", "forward", f.String(), "err", err, "ssh", sshSaid(out))
+			continue
 		}
+		added = append(added, f)
+	}
+	// So `cm forward --cancel` by port finds these too.
+	if err := h.record.add(added); err != nil {
+		h.log.Warn("recording local forwards", "err", err)
 	}
 
 	name, args, _ = h.target.HoldCommand(h.dialing)
@@ -192,7 +201,13 @@ func (g *globals) holdShared(d *remoteDialer, log *slog.Logger) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	d.hold = &sharedHold{target: d.target, dialing: dialing, forwards: named.LocalForwards, log: log}
+	d.hold = &sharedHold{
+		target:   d.target,
+		dialing:  dialing,
+		forwards: named.LocalForwards,
+		log:      log,
+		record:   recordFor(d.target, dialing),
+	}
 	return nil
 }
 

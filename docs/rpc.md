@@ -467,6 +467,13 @@ Measured with two windows attached to chancez-dev, each on a dedicated connectio
 `cat`; the sshd connection process belongs to the master and is shared. A forwarded TCP connection that is
 still open is a channel too, so it also keeps the master past the last window.
 
+Cancelling by local port needs cm's own list. ssh cancels a forward only when given it exactly as it was
+added, and has no request that lists a master's forwards: measured with OpenSSH 10.5, a forward added as
+`47050:localhost:22` is not cancelled by `47050:x:1`, nor `47051:localhost:22` by
+`localhost:47051:localhost:22`, and each answers "port not forwarded" with exit 0. So every forward cm sets
+up, from `cm forward` or a window's hold, is written in full to `ssh-<hash>.forwards` beside the control
+socket, last write per port winning, and `cm forward --cancel dev 8080` cancels what is recorded for 8080.
+
 No master outlives `ControlPersist` for a forward's sake, `cm forward` included. cm cannot tell whether a
 forward is in use, and a master kept for one is an ssh process and a listening port that outlive every
 window, which nobody remembers opening. So `cm forward` run with nothing attached lasts `ControlPersist`.

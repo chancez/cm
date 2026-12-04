@@ -22,7 +22,8 @@ func newForwardCommand(g *globals) *cobra.Command {
 
 HOST is a name from [remote.hosts] or an address, as --remote takes. A bare PORT forwards that port on
 the host's own localhost to the same port here; PORT:HOSTPORT forwards the host's HOSTPORT to PORT here;
-PORT:HOST:HOSTPORT names another host as the remote side resolves it.
+PORT:HOST:HOSTPORT names another host as the remote side resolves it. With --cancel, a bare PORT
+cancels whatever cm forwarded to that port here, however it was spelled.
 
   cm forward dev 3000                    # dev's localhost:3000 at localhost:3000
   cm forward dev 8080:3000               # dev's localhost:3000 at localhost:8080
@@ -41,6 +42,18 @@ last one detaches. Ports a host always needs belong in its local_forwards instea
 			}
 			g.remote = args[0]
 
+			d, err := g.remoteDialerFor(true)
+			if err != nil {
+				return err
+			}
+			rec := recordFor(d.target, d.shared())
+			if cancel {
+				forwards, err := cancelSpecs(args[1:], rec)
+				if err != nil {
+					return err
+				}
+				return cancelForwards(cmd.Context(), runSSH, d.target, d.shared(), rec, forwards)
+			}
 			forwards := make([]remote.LocalForward, 0, len(args)-1)
 			for _, spec := range args[1:] {
 				f, err := remote.ParseLocalForward(spec)
@@ -49,21 +62,15 @@ last one detaches. Ports a host always needs belong in its local_forwards instea
 				}
 				forwards = append(forwards, f)
 			}
-			d, err := g.remoteDialerFor(true)
-			if err != nil {
-				return err
-			}
-			if cancel {
-				return cancelForwards(cmd.Context(), runSSH, d.target, d.shared(), forwards)
-			}
-			if err := addForwards(cmd.Context(), runSSH, d.target, d.shared(), forwards); err != nil {
+			if err := addForwards(cmd.Context(), runSSH, d.target, d.shared(), rec, forwards); err != nil {
 				return err
 			}
 			printForwards(os.Stdout, args[0], forwards)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&cancel, "cancel", false, "remove the forwards instead")
+	cmd.Flags().BoolVar(&cancel, "cancel", false,
+		"remove the forwards instead; a bare PORT is whatever cm forwarded to that local port")
 	return cmd
 }
 
@@ -77,6 +84,7 @@ func addForwards(
 	run func(context.Context, string, ...string) ([]byte, error),
 	target remote.Target,
 	d remote.Dialing,
+	rec forwardRecord,
 	forwards []remote.LocalForward,
 ) error {
 	name, args, ok := target.OpenCommand(d)
@@ -87,13 +95,39 @@ func addForwards(
 		return sshError(fmt.Sprintf("connecting to %s", target.SSHHost()), out, err)
 	}
 	var errs []error
+	var added []remote.LocalForward
 	for _, f := range forwards {
 		name, args, _ := target.ForwardCommand(d, f)
 		if out, err := run(ctx, name, args...); err != nil {
 			errs = append(errs, sshError(fmt.Sprintf("forwarding %s", f), out, err))
+			continue
 		}
+		added = append(added, f)
+	}
+	if err := rec.add(added); err != nil {
+		errs = append(errs, fmt.Errorf("recording forwards for --cancel: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+// cancelSpecs reads what --cancel was given. A bare port is the forward recorded for that local port, so
+// `--cancel dev 8080` cancels `8080:localhost:3000`; with none recorded it is the same port on the host,
+// which is what the bare port meant when it was added. Anything longer is read as written.
+func cancelSpecs(specs []string, rec forwardRecord) ([]remote.LocalForward, error) {
+	out := make([]remote.LocalForward, 0, len(specs))
+	for _, spec := range specs {
+		f, err := remote.ParseLocalForward(spec)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.Contains(spec, ":") {
+			if recorded, ok := rec.lookup(f.Port); ok {
+				f = recorded
+			}
+		}
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 // cancelForwards removes forwards from the shared connection.
@@ -101,25 +135,37 @@ func addForwards(
 // A cancel of a forward the master does not have exits 0 and says so only on stderr, so the output decides.
 // No master at all is ssh's "Control socket connect" error, reported as nothing to cancel rather than as a
 // connection problem.
+//
+// One forward per command, like adding, so each failure names its forward and the rest are still cancelled.
 func cancelForwards(
 	ctx context.Context,
 	run func(context.Context, string, ...string) ([]byte, error),
 	target remote.Target,
 	d remote.Dialing,
+	rec forwardRecord,
 	forwards []remote.LocalForward,
 ) error {
-	name, args, ok := target.CancelCommand(d, forwards)
-	if !ok {
-		return errNoSharing
+	var errs []error
+	var cancelled []int
+	for _, f := range forwards {
+		name, args, ok := target.CancelCommand(d, []remote.LocalForward{f})
+		if !ok {
+			return errNoSharing
+		}
+		out, err := run(ctx, name, args...)
+		switch {
+		case strings.Contains(string(out), "Control socket connect"):
+			return fmt.Errorf("no shared connection to %s is open, so nothing is forwarded", target.SSHHost())
+		case err != nil || strings.Contains(string(out), "failed"):
+			errs = append(errs, sshError(fmt.Sprintf("cancelling %s", f), out, err))
+		default:
+			cancelled = append(cancelled, f.Port)
+		}
 	}
-	out, err := run(ctx, name, args...)
-	switch {
-	case strings.Contains(string(out), "Control socket connect"):
-		return fmt.Errorf("no shared connection to %s is open, so nothing is forwarded", target.SSHHost())
-	case err != nil || strings.Contains(string(out), "failed"):
-		return sshError("cancelling", out, err)
+	if err := rec.remove(cancelled); err != nil {
+		errs = append(errs, err)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // sshError is a failed ssh command, with what ssh said, which is where the reason is.

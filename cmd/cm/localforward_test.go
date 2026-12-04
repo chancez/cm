@@ -114,12 +114,17 @@ func TestSharedHoldSurvivesAForwardFailing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &fakeSSH{}
 		h := newTestHold(f)
+		h.record = testRecord(t)
 		f.fail = map[string]bool{sequence(h)[1]: true}
 		h.ensure()
 		synctest.Wait()
 		want := sequence(h)
 		if got := f.took(); !reflect.DeepEqual(got, want) {
 			t.Errorf("ran %q, want %q", got, want)
+		}
+		// The forward that was set up is recorded and the refused one is not.
+		if got, want := recorded(t, h.record), "5432:localhost:5432\n"; got != want {
+			t.Errorf("record = %q, want %q", got, want)
 		}
 		close(f.exit)
 	})
