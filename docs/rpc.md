@@ -403,9 +403,29 @@ Measured against chancez-dev (OpenSSH, `StreamLocalBindUnlink no`) with `fnox fo
 058e559 on the laptop: a session created through cm read an allowlisted secret, and kept reading it after
 a second and then a third client attached, typed, and took the link.
 
-Known gap: a client that resumes after a long outage, 1h13m measured with the laptop asleep, can re-attach
-every 2s while the server keeps each earlier attachment. Their forwarded socket files stay until those
-attachments end, 24 within a few minutes. A fresh attach does not do this.
+### Attachments whose client is gone
+
+A stream can outlive its client. sshd sends no probes unless `ClientAlive` is configured, and its default is
+off, so when a laptop sleeps or a NAT drops the link the far `cm server proxy` keeps running and the server
+keeps the attachment: its share of the client count, any leadership, and the forwarded sockets that are
+removed only on detach. Measured after a 1h13m sleep: four attachments listed for one client and 24 socket
+files in `/tmp`. TCP keepalive ends such a connection after about two hours on Linux, and nothing ends one
+sooner on the sshd side.
+
+Two things drop them, because a client either comes back or does not:
+
+- **`Open.client_instance`**, random per client and the same on every reconnect. An Open carrying one drops
+  every other attachment with the same value, in any session, before the new one reserves a size. A
+  process holds one attachment at a time, so any other is a stream the client has left. Per client rather
+  than per pid, since one server's clients run on several machines.
+- **`Open.heartbeat_ms`**, the interval at which the client promises a `Heartbeat`, 15s. The server drops
+  an attachment it has heard nothing from for four intervals, checked once per interval, so a vanished
+  client is gone within 75s. Sent from a goroutine of its own, so a client whose loop is held by the picker
+  or blocked on a slow terminal still beats. An older client declares nothing and is never timed out; an
+  older server ignores the event.
+
+Both detach from outside the attachment's own loop, which may be blocked sending to the dead stream until
+the connection fails. That loop leaves without sending anything once it wakes.
 
 ### Why there is no gRPC implementation yet
 
