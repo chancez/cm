@@ -339,6 +339,13 @@ is kept, or ended per rebind_replaces, as 'cm rebind' leaves it.`,
 			// remainder printed as text on screen. The command layer states the policy; the client owns
 			// every byte that reaches a terminal. See internal/client.screen.
 			opts.SetTitle = setTitle
+			// Only here, for an attachment that stays, rather than in applyRemote: a --no-attach or a
+			// rebind exits as soon as its Open returns, and would open a master only to let it expire.
+			if remoteDialer != nil {
+				if err := g.holdShared(remoteDialer, logger); err != nil {
+					return err
+				}
+			}
 			// Keyed by pid, which an upgrade's exec keeps, so the replacement takes over the same socket.
 			defer serveDiagnostics(cmd.Context(), dirs, cfg, "client-"+strconv.Itoa(os.Getpid()), logger)()
 			return runAttach(cmd.Context(), dirs, opts, func(res client.Result) []string {

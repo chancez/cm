@@ -99,6 +99,10 @@ type remoteDialer struct {
 	// offered is what the last connection forwards, by variable, as paths on the far end, and pending is
 	// what the dial in progress will. See serverv1.Open.forwards.
 	offered, pending map[string]string
+
+	// hold keeps the shared connection and its local forwards for an attachment, nil for anything else. See
+	// sharedHold.
+	hold *sharedHold
 }
 
 // Dial opens a connection, starting a server on the far end only on the first attempt.
@@ -113,6 +117,9 @@ func (d *remoteDialer) Dial(ctx context.Context) (transport.Conn, serverv1.Serve
 	}
 	d.agent = p.Agent
 	d.offered = d.pending
+	if d.hold != nil {
+		d.hold.ensure()
+	}
 	return conn, cl, nil
 }
 
