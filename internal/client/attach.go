@@ -114,6 +114,7 @@ func (o Options) Open(session string) *serverv1.Open {
 		SshAgent:           o.sshAgent(),
 		Forwards:           o.forwards(),
 		RemoteClient:       o.RemoteClient,
+		Notice:             o.openNotice,
 	}
 }
 
@@ -394,6 +395,10 @@ type Options struct {
 
 	// heartbeat replaces heartbeatInterval, for a test. Zero means heartbeatInterval.
 	heartbeat time.Duration
+
+	// openNotice is a line for a session this client's next Open creates to say, set by Attach while it starts
+	// one in place of a session its server lost. See serverv1.Open.notice.
+	openNotice string
 }
 
 // outstandingQueries returns questions to re-offer, consuming them.
@@ -609,6 +614,9 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 	// ask for the same name. Not the name Opened reports, which describes the session rather than the
 	// request and can be an ID.
 	named := sessionName(ref)
+	// lost is the session this window was on when its server turned out to have no record of it, kept while a
+	// session is being started in its place, so a refusal to start one can say what was lost. Nil otherwise.
+	var lost *SessionGoneError
 	// lastRef is the session this window was on before ref, which is what the overlay's l goes back to.
 	//
 	// Here rather than in the overlay because the overlay is rebuilt per connection and this outlives one,
@@ -685,6 +693,48 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 	waitOutage := func() (detached bool, err error) {
 		detached = outageKeys.during(ctx, func(ctx context.Context) { err = outage.sleep(ctx) })
 		return detached, err
+	}
+	// startAgain points the next attempt at a session named name, in place of the one this window lost.
+	startAgain := func(name string, gone *SessionGoneError) {
+		ref, named, lost = name, name, gone
+		// A fresh shell: no position to resume from, and nothing typed for the old one.
+		resumeFrom = nil
+		pending = pending[:0]
+	}
+	// askGone shows the notice for a lost session and reports the name to start in its place, empty for a
+	// detach. reason is why the last attempt to start one failed, empty before any.
+	askGone := func(gone *SessionGoneError, reason string) (string, error) {
+		// What New session starts: the name this window last asked for, or, for a window attached by ID, the
+		// name the session went by. An ID is never created, so asking for the old one again finds nothing,
+		// and a window attached by ID is usually one cm re-exec'd that way, by a switch or an upgrade, after
+		// it was opened by name. A session that never had a name offers nothing to start: a session with no
+		// name is one nothing can come back to by asking again.
+		startAs := cmp.Or(named, sessionName(gone.Session))
+		if opts.ReadOnly {
+			// A follower does not start a shell it was only watching.
+			startAs = ""
+		}
+		n := &shelvedNotice{
+			session:       gone.Session,
+			readOnly:      opts.ReadOnly,
+			gone:          true,
+			startAs:       startAs,
+			reason:        reason,
+			keepScreen:    true,
+			barStyle:      styleOr(opts.BarStyle, DefaultBarStyle),
+			bodyStyle:     styleOr(opts.BodyStyle, DefaultBodyStyle),
+			selectedStyle: styleOr(opts.SelectedStyle, DefaultSelectedStyle),
+		}
+		choice, err := waitShelved(ctx, tty, &opts, n, gone.ID, in, winch, opts.detachKeySet())
+		switch {
+		case err != nil:
+			return "", err
+		case choice == shelvedStart:
+			log.Info("starting a session in place of the lost one", "name", startAs, "old_session_id", gone.ID)
+			return startAs, nil
+		}
+		// Detached, which leaves as the window did before it had a notice: with the error saying what was lost.
+		return "", gone
 	}
 	for {
 		var (
@@ -778,6 +828,10 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 		outcome, err := runSession(
 			ctx, tty, cl, opts, ref, lastRef, &result, &resumeFrom, &pending, winch, in, &gfxProbe,
 			nesting)
+		if lost != nil && result.SessionID != lost.ID {
+			// A session opened in place of the lost one, so there is nothing left to say.
+			lost, opts.openNotice = nil, ""
+		}
 		gone := outcome == outcomeReconnect && result.SessionID != "" && isSessionNotFound(err)
 		// Asked before the connection closes, since the answer has to come from the server that refused.
 		replaced := gone && sessionReplaced(ctx, cl, result.storeInstance)
@@ -866,6 +920,23 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 			if result.SessionID == "" && err != nil && !transport.IsClosed(err) {
 				return result, err
 			}
+			// Refused while starting a session in place of a lost one, which is the same case for a window
+			// that has had a session: nothing will change by asking again. A command whose directory the
+			// recreated host does not have is one. A window with a terminal says so and offers to try
+			// again, since the window is still where its person is looking; one without ends.
+			if lost != nil && err != nil && !transport.IsClosed(err) {
+				if !opts.overlayEnabled(tty) {
+					return result, err
+				}
+				notice.clear()
+				log.Info("starting a session in place of the lost one failed", "error", err)
+				name, askErr := askGone(lost, serverMessage(err))
+				if name == "" {
+					return result, askErr
+				}
+				startAgain(name, lost)
+				continue
+			}
 			// A server that answers and has no record of the session is not an outage: the record outlives
 			// the shell until it expires, so nothing brings it back. Seen after a remote VM was destroyed
 			// and recreated under the same ssh alias: every window on it asked the new server for an ID
@@ -876,22 +947,41 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 				// window asked for the session by name, so it is asked for by name again, which creates it
 				// there just as attaching from a restored window would. Only by name, since an ID is never
 				// created, and never for a follower, which must not start a shell it was only watching.
+				//
+				// Not asked, since every window on the host is in the same position and a prompt in each
+				// after a VM rebuild is a chore rather than a choice. The new session says what happened
+				// instead, in a line above its first prompt, since its screen replaces the old one with
+				// nothing else to explain it.
+				goneErr := &SessionGoneError{Session: result.Session, ID: result.SessionID}
 				if replaced && named != "" && !opts.ReadOnly {
 					log.Info("the server's database was replaced; starting the session again by name",
 						"name", named, "old_session_id", result.SessionID)
-					ref = named
-					// A fresh shell: no position to resume from, and nothing typed for the old one.
-					resumeFrom = nil
-					pending = pending[:0]
+					opts.openNotice = fmt.Sprintf("cm: this host's cm state was replaced; %s (%s) is gone and "+
+						"this is a new session", result.Session, paths.FormatSessionID(result.SessionID))
+					startAgain(named, goneErr)
 					continue
 				}
 				notice.clear()
 				log.Info("the server has no record of the session", "session_id", result.SessionID)
-				return result, &SessionGoneError{Session: result.Session, ID: result.SessionID}
+				// A window with a terminal stays up and offers a new session, the way the shelved notice
+				// does: the window is where its person is looking, and in a kitty setup that falls back to a
+				// shell, closing it left a remote window on a local one. Anything else ends with the error.
+				if !opts.overlayEnabled(tty) {
+					return result, goneErr
+				}
+				name, askErr := askGone(goneErr, "")
+				if name == "" {
+					return result, askErr
+				}
+				startAgain(name, goneErr)
+				continue
 			}
 			// By ID from here on, which is what makes a reconnect a return to one particular session
 			// rather than a fresh request for whatever a name points at now.
-			if result.SessionID != "" {
+			//
+			// Not while starting a session in place of a lost one: SessionID is still the lost one's until
+			// the new one opens, and asking for it again would find nothing.
+			if result.SessionID != "" && lost == nil {
 				ref = paths.FormatSessionID(result.SessionID)
 			}
 			outage.begin(err, resumeFromValue(resumeFrom), len(pending))
@@ -917,6 +1007,15 @@ type SessionGoneError struct {
 func (e *SessionGoneError) Error() string {
 	return fmt.Sprintf("session %s (%s) is gone: the server has no record of it",
 		e.Session, paths.FormatSessionID(e.ID))
+}
+
+// serverMessage is what the server said in err, without the rpc framing ttrpc wraps it in.
+func serverMessage(err error) string {
+	msg := err.Error()
+	if _, after, ok := strings.Cut(msg, "desc = "); ok {
+		return after
+	}
+	return msg
 }
 
 // sessionName is ref when it is a name, and empty when it is an ID.

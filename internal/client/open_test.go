@@ -107,7 +107,6 @@ func TestOptionsOpenSetsEveryWireField(t *testing.T) {
 		// attach has none, and a reconnect has whatever the server handed it before the stream dropped.
 		// See pendingQueries.
 		"OutstandingQueries": "from what this client was asked, not from Options",
-		"Notice":             "no client sets it yet",
 	}
 
 	// Every field set to something non-zero, so a field the mapping forgets stays zero and is caught.
@@ -135,6 +134,8 @@ func TestOptionsOpenSetsEveryWireField(t *testing.T) {
 		// stays under this guard: a terminal's answer that Open forgets to carry is an image sent to a
 		// terminal that cannot draw it.
 		terminalGraphics: true,
+		// Unexported because only Attach sets it, while it starts a session in place of a lost one.
+		openNotice: "cm: started again",
 	}
 	open := opts.Open("work")
 

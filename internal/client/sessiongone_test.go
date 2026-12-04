@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,10 +21,12 @@ import (
 // attached to it asked the new server for an ID only the old one had issued, every 250ms, for as long as
 // the window stayed open. The server answering at all is what separates this from an outage.
 func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
+	// The error as text, since one from the server crossed the socket and is not a value built here.
 	type attached struct {
 		res Result
-		err error
+		err string
 	}
+	gone := (&SessionGoneError{Session: "work", ID: "mnd59ns4"}).Error()
 	tests := []struct {
 		name string
 		// asked is the reference the client was started with.
@@ -31,7 +34,9 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 		// issuedBy is the instance the first Opened reports, and now the one Status reports.
 		issuedBy, now string
 		readOnly      bool
-		want          attached
+		// refuse is what the server answers an Open starting the session again with, nil to create it.
+		refuse error
+		want   attached
 		// reopened is the reference the third connection asks for, empty when there is none.
 		reopened string
 	}{
@@ -40,7 +45,7 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 			asked: "work", issuedBy: "aaaa0001", now: "aaaa0001",
 			want: attached{
 				res: Result{Session: "work", SessionID: "mnd59ns4", storeInstance: "aaaa0001"},
-				err: &SessionGoneError{Session: "work", ID: "mnd59ns4"},
+				err: gone,
 			},
 		},
 		{
@@ -48,7 +53,7 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 			asked: "work",
 			want: attached{
 				res: Result{Session: "work", SessionID: "mnd59ns4"},
-				err: &SessionGoneError{Session: "work", ID: "mnd59ns4"},
+				err: gone,
 			},
 		},
 		{
@@ -60,11 +65,23 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 			reopened: "work",
 		},
 		{
+			// Waited out as an outage before, forever, since the window had had a session: a recreated
+			// host without the directory a command asked for refuses it on every attempt.
+			name:  "database replaced, starting again refused",
+			asked: "work", issuedBy: "aaaa0001", now: "bbbb0002",
+			refuse: errors.New("directory /home/u/gone does not exist, so the command was not run"),
+			want: attached{
+				res: Result{Session: "work", SessionID: "mnd59ns4", storeInstance: "aaaa0001"},
+				err: "rpc error: code = Unknown desc = directory /home/u/gone does not exist, so the command was not run",
+			},
+			reopened: "work",
+		},
+		{
 			name:  "database replaced under a window attached by ID",
 			asked: "@mnd59ns4", issuedBy: "aaaa0001", now: "bbbb0002",
 			want: attached{
 				res: Result{Session: "work", SessionID: "mnd59ns4", storeInstance: "aaaa0001"},
-				err: &SessionGoneError{Session: "work", ID: "mnd59ns4"},
+				err: gone,
 			},
 		},
 		{
@@ -72,7 +89,7 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 			asked: "work", issuedBy: "aaaa0001", now: "bbbb0002", readOnly: true,
 			want: attached{
 				res: Result{Session: "work", SessionID: "mnd59ns4", storeInstance: "aaaa0001"},
-				err: &SessionGoneError{Session: "work", ID: "mnd59ns4"},
+				err: gone,
 			},
 		},
 	}
@@ -99,6 +116,9 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 				case 2:
 					return fmt.Errorf("%q: %w", "mnd59ns4", store.ErrNotFound)
 				}
+				if tt.refuse != nil {
+					return tt.refuse
+				}
 				if err := srv.Send(&serverv1.AttachResponse{
 					Event: &serverv1.AttachResponse_Opened{Opened: &serverv1.Opened{
 						Session: "work", SessionId: "dhemynxc", Created: true, StoreInstance: tt.now,
@@ -118,7 +138,11 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 			done := make(chan attached, 1)
 			go func() {
 				res, err := Attach(context.Background(), tty, opts)
-				done <- attached{res, err}
+				var text string
+				if err != nil {
+					text = err.Error()
+				}
+				done <- attached{res, text}
 			}()
 
 			select {
@@ -137,10 +161,20 @@ func TestReconnectToAServerWithNoRecordOfTheSession(t *testing.T) {
 			if len(opens) > 2 {
 				reopened = opens[2].Session
 				// Asked as a return rather than as the command's first run, and as a fresh attach: the
-				// position belongs to the session that was lost.
-				if opens[2].IfRunning != serverv1.IfRunning_IF_RUNNING_ATTACH || opens[2].ResumeFromSeq != nil {
-					t.Errorf("reopening Open = if_running %v, resume_from %v, want ATTACH and none",
-						opens[2].IfRunning, opens[2].ResumeFromSeq)
+				// position belongs to the session that was lost. And saying why, for the new session's first
+				// line.
+				type reopening struct {
+					ifRunning  serverv1.IfRunning
+					resumeFrom *uint64
+					notice     string
+				}
+				got := reopening{opens[2].IfRunning, opens[2].ResumeFromSeq, opens[2].Notice}
+				want := reopening{
+					ifRunning: serverv1.IfRunning_IF_RUNNING_ATTACH,
+					notice:    "cm: this host's cm state was replaced; work (@mnd59ns4) is gone and this is a new session",
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("reopening Open = %+v, want %+v", got, want)
 				}
 			}
 			wantOpens := 2
