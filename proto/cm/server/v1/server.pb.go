@@ -1982,7 +1982,13 @@ type Open struct {
 	// it learns of a client that died and is not coming back: client_instance needs the client to return,
 	// and a dead link's stream can stay open for hours, held by an sshd that was never told. Milliseconds
 	// rather than seconds so a test can run the timeout in a fraction of a second.
-	HeartbeatMs   uint32 `protobuf:"varint,36,opt,name=heartbeat_ms,json=heartbeatMs,proto3" json:"heartbeat_ms,omitempty"`
+	HeartbeatMs uint32 `protobuf:"varint,36,opt,name=heartbeat_ms,json=heartbeatMs,proto3" json:"heartbeat_ms,omitempty"`
+	// A line said in a session this Open creates, written to its terminal above its first prompt. Ignored when
+	// the session exists.
+	//
+	// Set by a client starting a session again in place of one its server lost with its database, so the
+	// window says why its screen was replaced by a fresh shell. An older server ignores it and says nothing.
+	Notice        string `protobuf:"bytes,37,opt,name=notice,proto3" json:"notice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2253,6 +2259,13 @@ func (x *Open) GetHeartbeatMs() uint32 {
 		return x.HeartbeatMs
 	}
 	return 0
+}
+
+func (x *Open) GetNotice() string {
+	if x != nil {
+		return x.Notice
+	}
+	return ""
 }
 
 // TerminalGraphics reports what this client's terminal answered about drawing images, after Open.
@@ -7432,7 +7445,7 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\x11terminal_graphics\x18\x05 \x01(\v2\x1e.cm.server.v1.TerminalGraphicsH\x00R\x10terminalGraphics\x127\n" +
 	"\theartbeat\x18\x06 \x01(\v2\x17.cm.server.v1.HeartbeatH\x00R\theartbeatB\a\n" +
 	"\x05event\"\v\n" +
-	"\tHeartbeat\"\x83\v\n" +
+	"\tHeartbeat\"\x9b\v\n" +
 	"\x04Open\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\rR\x04rows\x12\x12\n" +
@@ -7474,7 +7487,8 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\rremote_client\x18! \x01(\bR\fremoteClient\x12<\n" +
 	"\bforwards\x18\" \x03(\v2 .cm.server.v1.Open.ForwardsEntryR\bforwards\x12'\n" +
 	"\x0fclient_instance\x18# \x01(\tR\x0eclientInstance\x12!\n" +
-	"\fheartbeat_ms\x18$ \x01(\rR\vheartbeatMs\x1a<\n" +
+	"\fheartbeat_ms\x18$ \x01(\rR\vheartbeatMs\x12\x16\n" +
+	"\x06notice\x18% \x01(\tR\x06notice\x1a<\n" +
 	"\x0eClientEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +

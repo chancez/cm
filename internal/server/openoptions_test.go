@@ -37,6 +37,7 @@ func TestOpenOptionsFromCopiesEveryField(t *testing.T) {
 		InShell:       true,
 		SshAgent:      "/tmp/ssh-X/agent.1",
 		Forwards:      map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"},
+		Notice:        "cm: started again",
 	}
 
 	got := openOptionsFrom(open)
@@ -59,6 +60,7 @@ func TestOpenOptionsFromCopiesEveryField(t *testing.T) {
 		InShell:       true,
 		SSHAgent:      "/tmp/ssh-X/agent.1",
 		Forwards:      map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"},
+		notices:       []string{"cm: started again"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("openOptionsFrom() = %+v, want %+v", got, want)

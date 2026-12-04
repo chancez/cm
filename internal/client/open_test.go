@@ -107,6 +107,7 @@ func TestOptionsOpenSetsEveryWireField(t *testing.T) {
 		// attach has none, and a reconnect has whatever the server handed it before the stream dropped.
 		// See pendingQueries.
 		"OutstandingQueries": "from what this client was asked, not from Options",
+		"Notice":             "no client sets it yet",
 	}
 
 	// Every field set to something non-zero, so a field the mapping forgets stays zero and is caught.

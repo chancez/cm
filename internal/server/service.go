@@ -139,7 +139,16 @@ func openOptionsFrom(open *serverv1.Open) OpenOptions {
 		SSHAgent: open.SshAgent,
 		// As the client sent them. Attach keeps only the ones it will follow; see usableForwards.
 		Forwards: open.Forwards,
+		notices:  noticeLines(open.Notice),
 	}
+}
+
+// noticeLines is a client's notice as the lines a new session says, none when it sent nothing.
+func noticeLines(notice string) []string {
+	if notice == "" {
+		return nil
+	}
+	return []string{notice}
 }
 
 // ifRunningFrom translates the wire value. Unspecified attaches, since that is what an Open did before

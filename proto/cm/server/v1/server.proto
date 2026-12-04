@@ -759,6 +759,13 @@ message Open {
   // and a dead link's stream can stay open for hours, held by an sshd that was never told. Milliseconds
   // rather than seconds so a test can run the timeout in a fraction of a second.
   uint32 heartbeat_ms = 36;
+
+  // A line said in a session this Open creates, written to its terminal above its first prompt. Ignored when
+  // the session exists.
+  //
+  // Set by a client starting a session again in place of one its server lost with its database, so the
+  // window says why its screen was replaced by a fresh shell. An older server ignores it and says nothing.
+  string notice = 37;
 }
 
 // IfRunning is what an Open carrying a command does when its session is already running.
