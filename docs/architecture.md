@@ -119,12 +119,38 @@ cannot say: it is unique only within one database. Each database carries a rando
 sqlite header's `application_id`, `Opened` and `Status` report it, and the client compares the two.
 
 - **Same database:** the session was removed while the client was away, by a kill or by its shell
-  exiting. The client ends with `session NAME (@ID) is gone`.
+  exiting. The client shows the gone notice.
 - **Different database:** the host's cm state was replaced. A window attached by name asks for that
   name again, which creates the session there, as a window restored from saved state would. Typed input
-  held for the old shell is dropped, and the screen is repainted from the new one.
-- **Unknown, from a server predating instances, a window attached by ID, or a follower:** ends, as for
-  the same database. Starting a shell nobody asked for is the worse mistake.
+  held for the old shell is dropped, and the screen is repainted from the new one, whose first line
+  (`Open.notice`) says the host's cm state was replaced. Not a prompt: after a VM rebuild every window
+  on the host is in the same position, and answering one in each is a chore rather than a choice.
+- **Unknown, from a server predating instances, a window attached by ID, or a follower:** the gone
+  notice, as for the same database. Starting a shell nobody asked for is the worse mistake.
+
+The gone notice is the shelved notice with different text and buttons, drawn over the window's last
+screen since the server has nothing to read one from. New session starts a session under the window's
+name, or for a window attached by ID under the name the session went by: an ID is never created again,
+and a window attached by ID is usually one cm re-exec'd that way, by a switch or an upgrade, after it
+was opened by name. A session that never had a name offers only Detach, which exits with
+`session NAME (@ID) is gone`. The window stays up rather than exiting because exiting dropped a remote
+window to a local shell in a kitty setup that falls back to one. Followers, and clients with no
+terminal of their own, end with that error and never start a session.
+
+Starting a session again reuses the window's original Open, so it carries what the window asked for on
+the old host:
+
+- **The command** runs again, as it would for a restored window: the window was started to run it.
+- **A space** the new server has never seen is created by the Open, like any other.
+- **A directory** the new host lacks, the usual case when kspaces passed a project directory that is
+  gone until the repository is cloned again, starts a shell in the home directory with a line saying
+  so. A command in a missing directory is refused instead, since `make` run from somewhere else does
+  something nobody asked for, and the window shows the gone notice with the reason; New session tries
+  again. The server decides before spawning, for every new session rather than only a restart: a
+  shim whose chdir fails exits before binding its socket, so the Open waits out the full 10s readiness
+  timeout and reports only `shim ... did not become ready`.
+- **A refusal** of that Open ends the attempt. The window has had a session, so a failure would
+  otherwise be read as an outage and retried forever.
 
 The instance is in the header rather than a table because a migration is a schema version an older
 build refuses to open, which is too much to pay for four bytes.
