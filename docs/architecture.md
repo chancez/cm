@@ -106,6 +106,29 @@ Two consequences of never giving up:
   than it used to: the client holds the terminal while it waits, and with no eventual error to explain
   it, an unexplained freeze is indistinguishable from a hang.
 
+### A server that answers without the session is not an outage
+
+A reconnect asks by ID, and a server that has no record of that ID is refused rather than waited
+for: a record outlives its shell until it expires, so a server answering without one is not going to
+have it later. Retrying it was the failure. A remote VM was destroyed and recreated under the same ssh
+alias, and every window on it asked the new server for an ID only the old one had issued, every 250ms,
+indefinitely.
+
+What happens next depends on whether the server is the one that issued the ID, which an ID alone
+cannot say: it is unique only within one database. Each database carries a random instance in the
+sqlite header's `application_id`, `Opened` and `Status` report it, and the client compares the two.
+
+- **Same database:** the session was removed while the client was away, by a kill or by its shell
+  exiting. The client ends with `session NAME (@ID) is gone`.
+- **Different database:** the host's cm state was replaced. A window attached by name asks for that
+  name again, which creates the session there, as a window restored from saved state would. Typed input
+  held for the old shell is dropped, and the screen is repainted from the new one.
+- **Unknown, from a server predating instances, a window attached by ID, or a follower:** ends, as for
+  the same database. Starting a shell nobody asked for is the worse mistake.
+
+The instance is in the header rather than a table because a migration is a schema version an older
+build refuses to open, which is too much to pay for four bytes.
+
 ### A restart does not drop output, measured
 
 Worth recording because the question keeps coming back, and because two bugs that *looked* like

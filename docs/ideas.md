@@ -177,6 +177,17 @@ key. The overlay holds no connection already, so it mostly needs its server-back
 details: it paints over the outage notice's row and repaints the notice on close, and any row it covers forces
 the fresh repaint on reconnect that the notice already forces. A server returning while it is open closes it.
 
+**Sessions a replaced host lost, listed.** A window attached to a host whose cm state was replaced starts its
+session again by name (see `docs/architecture.md`), but only a window that is open. Nothing on this machine
+remembers the others: a session on another host is recorded there, and a name here points at one only after
+`cm rebind`. So `cm list -A` shows nothing for them, and whatever restores windows (kspaces, a terminal's saved
+session) holds the only list.
+
+Cost: a per-host cache of the last listing, in this machine's database, with the host's store instance beside
+it. A listing whose instance differs from the cached one reports the cached sessions as lost, with name, space,
+worktree tag and last directory, and `cm attach HOST:NAME` recreates any of them. The cache is the part to
+weigh: it is a copy of state another machine owns, refreshed only when this one asks.
+
 ## Driving sessions programmatically
 
 The part of cm that gets used from scripts and agents, and where the last few real bugs were.
