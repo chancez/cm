@@ -35,6 +35,7 @@ func TestOptionsOpenCarriesEveryField(t *testing.T) {
 		InShell:       true,
 		ConfigPath:    "/home/u/.config/cm/cm.toml",
 		SSHAgent:      func() string { return "/tmp/ssh-X/agent.1" },
+		Forwards:      func() map[string]string { return map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"} },
 		RemoteClient:  true,
 	}
 
@@ -58,6 +59,7 @@ func TestOptionsOpenCarriesEveryField(t *testing.T) {
 		InShell:       true,
 		ClientConfig:  "/home/u/.config/cm/cm.toml",
 		SshAgent:      "/tmp/ssh-X/agent.1",
+		Forwards:      map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"},
 		RemoteClient:  true,
 		// Not from Options: these describe the running process rather than the attachment, so they come
 		// from paths.Version and os.Getpid inside Open. Taken from the same sources here rather than
@@ -124,6 +126,7 @@ func TestOptionsOpenSetsEveryWireField(t *testing.T) {
 		InShell:       true,
 		ConfigPath:    "/home/u/.config/cm/cm.toml",
 		SSHAgent:      func() string { return "/tmp/ssh-X/agent.1" },
+		Forwards:      func() map[string]string { return map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"} },
 		RemoteClient:  true,
 		// Unexported because only Attach can establish it, and set here rather than skipped so the mapping
 		// stays under this guard: a terminal's answer that Open forgets to carry is an image sent to a

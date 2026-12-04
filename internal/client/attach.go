@@ -106,6 +106,7 @@ func (o Options) Open(session string) *serverv1.Open {
 		// on a first attach, and empty from a caller that never received one. See pendingQueries.
 		OutstandingQueries: o.outstandingQueries(),
 		SshAgent:           o.sshAgent(),
+		Forwards:           o.forwards(),
 		RemoteClient:       o.RemoteClient,
 	}
 }
@@ -116,6 +117,14 @@ func (o Options) sshAgent() string {
 		return ""
 	}
 	return o.SSHAgent()
+}
+
+// forwards are the sockets this client forwards, asked now for the same reason as sshAgent.
+func (o Options) forwards() map[string]string {
+	if o.Forwards == nil {
+		return nil
+	}
+	return o.Forwards()
 }
 
 // Options configures an attachment.
@@ -256,6 +265,9 @@ type Options struct {
 	// made for the current connection, so every reconnect has a new one, and it is known only once the dial
 	// has completed. See serverv1.Open.ssh_agent.
 	SSHAgent func() string
+	// Forwards reports the other sockets this client forwards the session, by variable, as paths on the
+	// server's machine. Nil offers none. A function for SSHAgent's reason. See serverv1.Open.forwards.
+	Forwards func() map[string]string
 	// RemoteClient says this client is on another machine than the server. See serverv1.Open.remote_client.
 	RemoteClient bool
 

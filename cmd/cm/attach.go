@@ -291,6 +291,9 @@ is kept, or ended per rebind_replaces, as 'cm rebind' leaves it.`,
 					opts.Space = callingSpace(cmd.Context(), dirs)
 				}
 				applyRemote(&opts, remoteDialer, os.Environ(), env, clientHostname())
+				if remoteDialer.forwards, err = g.remoteForwards(); err != nil {
+					return err
+				}
 			}
 			// Nil unless this process replaced one that was already attached, so an ordinary attach
 			// still repaints.

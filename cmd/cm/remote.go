@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -89,6 +90,15 @@ type remoteDialer struct {
 	agent string
 	// sshConfig runs `ssh -G` for a ControlKey. Nil runs it for real; a test supplies one.
 	sshConfig func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+	// forwards are the sockets an attachment brings to the far end, from [[remote.forward]]. Only for
+	// forAgent, the interactive attachment, which is the client a session's links follow.
+	forwards []config.SocketForward
+	// forwardPath names the far end of one forward. Nil is remote.ForwardPath; a test supplies one.
+	forwardPath func() string
+	// offered is what the last connection forwards, by variable, as paths on the far end, and pending is
+	// what the dial in progress will. See serverv1.Open.forwards.
+	offered, pending map[string]string
 }
 
 // Dial opens a connection, starting a server on the far end only on the first attempt.
@@ -102,7 +112,40 @@ func (d *remoteDialer) Dial(ctx context.Context) (transport.Conn, serverv1.Serve
 		return nil, nil, err
 	}
 	d.agent = p.Agent
+	d.offered = d.pending
 	return conn, cl, nil
+}
+
+// forwardsNow returns the forwards for a new connection, each with a fresh far-end path, and records them
+// by variable for Dial to offer once the connection is up.
+//
+// A socket that is not there is not forwarded, so a session created while nothing serves it is born without
+// the variable rather than with one leading nowhere: fnox then resolves the secret itself, or fails saying
+// it has no provider, instead of failing to reach a laptop. Checked with stat rather than a connection,
+// because `fnox forward serve` logs a failed request for a connection that sends nothing. A stale socket
+// whose server has died passes, and costs what a dead link would.
+func (d *remoteDialer) forwardsNow() []remote.Forward {
+	d.pending = nil
+	if !d.forAgent || len(d.forwards) == 0 {
+		return nil
+	}
+	newPath := d.forwardPath
+	if newPath == nil {
+		newPath = remote.ForwardPath
+	}
+	var out []remote.Forward
+	for _, f := range d.forwards {
+		if info, err := os.Stat(f.Socket); err != nil || info.Mode().Type() != fs.ModeSocket {
+			continue
+		}
+		fw := remote.Forward{Remote: newPath(), Local: f.Socket}
+		out = append(out, fw)
+		if d.pending == nil {
+			d.pending = make(map[string]string, len(d.forwards))
+		}
+		d.pending[f.Env] = fw.Remote
+	}
+	return out
 }
 
 // dialing describes one connection: shared as usual, or for an attachment, shared only with connections
@@ -113,6 +156,8 @@ func (d *remoteDialer) dialing(ctx context.Context, start bool) remote.Dialing {
 		ControlDir:     d.controlDir,
 		ControlPersist: d.persist,
 		Start:          start,
+		// Before the agent's decision, which a forward overrides: a connection carrying one is dedicated.
+		Forwards: d.forwardsNow(),
 	}
 	if !d.forAgent {
 		return dl
@@ -172,6 +217,20 @@ func sshForwardsAgent(config []byte) bool {
 		}
 	}
 	return false
+}
+
+// remoteForwards returns the sockets [[remote.forward]] brings to the remote this invocation names, matched
+// against both its [remote.hosts] name and its ssh host.
+func (g *globals) remoteForwards() ([]config.SocketForward, error) {
+	target, err := g.remoteTarget()
+	if err != nil || target == nil {
+		return nil, err
+	}
+	cfg, err := g.config()
+	if err != nil {
+		return nil, err
+	}
+	return cfg.RemoteForwards(g.remote, target.Host)
 }
 
 // StartServer brings a server up on the far end, for the client's recovery path.
@@ -377,6 +436,8 @@ func applyRemote(opts *client.Options, dialer *remoteDialer, environ, env []stri
 	// each Open, since every reconnect is a new connection with a new socket.
 	dialer.forAgent = !opts.ReadOnly
 	opts.SSHAgent = func() string { return dialer.agent }
+	// Likewise the far ends of this connection's forwards, which are new on every reconnect.
+	opts.Forwards = func() map[string]string { return dialer.offered }
 	opts.RemoteClient = true
 	// Replaces the local recovery, which spawns a server process here. There is nothing on this machine to
 	// recover: the server that matters is on the far end, and this asks it to come back.

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/chancez/cm/internal/client"
+	"github.com/chancez/cm/internal/config"
 	"github.com/chancez/cm/internal/remote"
 	"github.com/chancez/cm/internal/sessionenv"
 )
@@ -613,5 +616,73 @@ func TestApplyRemoteRecordsNothingLocal(t *testing.T) {
 	want := map[string]string{"TERM": "xterm-kitty", "KITTY_WINDOW_ID": "3", sessionenv.ClientHostVar: "laptop"}
 	if !maps.Equal(opts.ClientEnv, want) {
 		t.Errorf("ClientEnv = %v, want %v", opts.ClientEnv, want)
+	}
+}
+
+// An attachment forwards each configured socket that is there, to a fresh path on the far end, over a
+// connection of its own, and offers those paths once the dial succeeds. A socket that is not there, such
+// as fnox forward serve not running, is not forwarded, so the session is born without its variable.
+func TestRemoteDialerForwardsTheSocketsThatAreThere(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.1")
+	dir, err := os.MkdirTemp("", "cmfwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	live := filepath.Join(dir, "fnox.sock")
+	l, err := net.Listen("unix", live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+
+	n := 0
+	yes := "forwardagent yes\n"
+	d := remoteDialer{
+		target:     remote.Target{Host: "work"},
+		controlDir: "/tmp/cmtest",
+		persist:    remote.DefaultControlPersist,
+		forAgent:   true,
+		sshConfig:  func(context.Context, string, ...string) ([]byte, error) { return []byte(yes), nil },
+		forwards: []config.SocketForward{
+			{Env: "FNOX_FORWARD_SOCK", Socket: live},
+			{Env: "GPG_AGENT_SOCK", Socket: filepath.Join(dir, "missing.sock")},
+		},
+		forwardPath: func() string { n++; return fmt.Sprintf("/tmp/cm-fwd-%d.sock", n) },
+	}
+	got := d.dialing(t.Context(), true)
+	want := remote.Dialing{
+		ControlDir:     "/tmp/cmtest",
+		ControlPersist: remote.DefaultControlPersist,
+		Start:          true,
+		Forwards:       []remote.Forward{{Remote: "/tmp/cm-fwd-1.sock", Local: live}},
+		ControlKey:     yes + "\x00/tmp/agent.1",
+		ReportAgent:    true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dialing() = %+v\nwant %+v", got, want)
+	}
+	if want := map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"}; !maps.Equal(d.pending, want) {
+		t.Errorf("pending = %v, want %v", d.pending, want)
+	}
+	if d.offered != nil {
+		t.Errorf("offered = %v before the dial succeeded, want none", d.offered)
+	}
+
+	// A follower forwards nothing: it drives nothing, so nothing would follow its sockets.
+	d.forAgent = false
+	if got := d.dialing(t.Context(), true); got.Forwards != nil || d.pending != nil {
+		t.Errorf("a follower's dialing() forwards %+v, pending %v, want none", got.Forwards, d.pending)
+	}
+}
+
+// An attachment offers the far ends of its own connection's forwards.
+func TestApplyRemoteOffersTheForwards(t *testing.T) {
+	d := &remoteDialer{target: remote.Target{Host: "work"}}
+	opts := client.Options{}
+	applyRemote(&opts, d, nil, nil, "laptop")
+	d.offered = map[string]string{"FNOX_FORWARD_SOCK": "/tmp/cm-fwd-1.sock"}
+	if got, want := opts.Forwards(), d.offered; !maps.Equal(got, want) {
+		t.Errorf("Forwards() = %v, want %v", got, want)
 	}
 }
