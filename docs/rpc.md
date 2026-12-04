@@ -373,6 +373,40 @@ with `ControlPath=none`: 0.26 to 0.32s against 0.01s through a master, to a host
 cm does not turn forwarding on. Whether a host gets the agent is the user's ssh config, as it is for a plain
 `ssh`, and a host without `ForwardAgent` gets a session with a link that leads nowhere.
 
+**Other sockets follow the same way.** `[[remote.forward]]` lists local sockets an interactive attachment
+brings to the far end, each named there by a variable: `fnox forward serve`'s socket as
+`FNOX_FORWARD_SOCK`, so `fnox` in a session on a host with no password manager reads allowlisted secrets
+from the laptop driving it. A list rather than fnox settings, because nothing in the mechanism is
+fnox's, and gpg-agent's extra socket has the same shape. The agent stays separate: ssh forwards it itself.
+
+- Each forward is `ssh -R /tmp/cm-fwd-<random>.sock:<local>` on the attachment's connection, and the paths
+  go to the server in `Open.forwards`. The client names the far path, so it cannot be in a directory the
+  client has not seen; sshd creates the socket 0600. Fresh per connection because sshd leaves the file
+  behind, and with `StreamLocalBindUnlink no`, its default, will not bind that path again.
+- A connection carrying a forward never uses a master, cm's or the user's (`ControlPath=none`): a `-R`
+  through a master is set up by the master and lives as long as it does, on a connection another client
+  may own. That costs a full connection per attach and reconnect, 1.7 to 2.1s to an EC2 host through an
+  Instance Connect `ProxyCommand`. `ExitOnForwardFailure=no`, so a refused forward costs that socket, not
+  the attachment.
+- The server gives each variable a link, `fwd-<id>-<VAR>.sock`, and points it at the driving client's
+  socket exactly as the agent link is pointed. It follows only a socket owned by its own user at an
+  absolute path, so a forward sshd failed to bind, or another user's socket squatting the path in `/tmp`,
+  is not followed. A client's socket file is removed when it leaves.
+- A local socket that is not there is not forwarded, so a session created while nothing serves it is born
+  without the variable. That differs from the agent on purpose: fnox fails every forwarded secret through
+  a dead socket instead of resolving it locally. A later client's forward still reaches such a session
+  through `cm get-env`, which records the link for a client offering it and leaves it out otherwise.
+  Checked with `stat`, not a connection, since `fnox forward serve` logs a failed request for a
+  connection that sends nothing.
+
+Measured against chancez-dev (OpenSSH, `StreamLocalBindUnlink no`) with `fnox forward serve` from fnox
+058e559 on the laptop: a session created through cm read an allowlisted secret, and kept reading it after
+a second and then a third client attached, typed, and took the link.
+
+Known gap: a client that resumes after a long outage, 1h13m measured with the laptop asleep, can re-attach
+every 2s while the server keeps each earlier attachment. Their forwarded socket files stay until those
+attachments end, 24 within a few minutes. A fresh attach does not do this.
+
 ### Why there is no gRPC implementation yet
 
 Attempted, and stopped at a real obstacle rather than a matter of effort. `protoc-gen-go-grpc` generates

@@ -525,7 +525,8 @@ same shape, and a long-lived session quietly loses the ability to push to git.
 A client on another machine records none of the variables naming something on its own machine,
 `sessionenv.LocalOnlyVars`, so the diff unsets them rather than pointing a shell at a socket that is not
 there. Its `SSH_AUTH_SOCK` is recorded as the session's agent link, which leads to the forwarded agent of
-whichever client last typed. See "The ssh agent follows whoever is typing" in `docs/rpc.md`.
+whichever client last typed. See "The ssh agent follows whoever is typing" in `docs/rpc.md`. Each
+`[[remote.forward]]` socket it forwards is recorded the same way, as the session's link for that variable.
 
 ### Shell integration
 
@@ -669,6 +670,30 @@ How cm reaches a server on another machine, for `--remote ssh://host`. See
   cm keeps its own connection rather than joining one the user's `~/.ssh/config` sets up,
   because finding theirs means parsing their config or paying an `ssh -G` on every
   invocation. Setting this to `0` is how to use only theirs.
+
+### [[remote.forward]]
+
+```toml
+[[remote.forward]]
+env = "FNOX_FORWARD_SOCK"                      # the variable naming it on the far end
+socket = "~/.cache/fnox/forward.sock"          # the socket on this machine
+hosts = ["chancez-dev"]                        # optional: only these remotes
+```
+
+A unix socket on this machine that `cm attach` brings to sessions on another host with `ssh -R`, and
+the variable a program there finds it through. The case it was built for is `fnox forward serve`, so
+`fnox` in a remote session reads allowlisted secrets from the laptop's password manager. Like the ssh
+agent, the variable leads to the socket of whichever client last typed.
+
+- `env` is required, a variable name other than `SSH_AUTH_SOCK`, which ssh's `ForwardAgent` covers.
+- `socket` is absolute or starts with `~/`. A socket that does not exist when a connection is made is
+  not forwarded, so a session created then is born without the variable.
+- `hosts` matches a `[remote.hosts]` name or an ssh host. Empty means every remote, which for a secrets
+  socket is every host that can then read the secrets it serves.
+
+Only an interactive attach forwards. A connection carrying a forward never shares a master, so each
+attach and reconnect pays a full ssh connection. See "Other sockets follow the same way" in
+[rpc.md](rpc.md).
 
 ### [remote.hosts.NAME]
 
