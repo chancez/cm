@@ -1886,7 +1886,18 @@ type Open struct {
 	// is reachable from the session, and what it records for `cm get-env` names that link rather than a
 	// socket on the client's machine. False from an older client, whose remote session gets no agent, which
 	// is what it got before.
-	RemoteClient  bool `protobuf:"varint,33,opt,name=remote_client,json=remoteClient,proto3" json:"remote_client,omitempty"`
+	RemoteClient bool `protobuf:"varint,33,opt,name=remote_client,json=remoteClient,proto3" json:"remote_client,omitempty"`
+	// Unix sockets this client forwards to the session besides its agent, by the environment variable a
+	// program finds each through, as socket paths on the *server's* machine: for a remote client, the far
+	// ends of the `ssh -R` forwards on its connection. FNOX_FORWARD_SOCK for fnox is the case it was built
+	// for.
+	//
+	// Handled as ssh_agent is: the session gets a link per variable that leads to the socket of whichever
+	// client is driving it. A session created by this client is born with each variable naming its link; a
+	// variable no client offered at creation is not set, so a program reading it finds nothing rather than a
+	// dead socket. The server follows only a socket owned by its own user, and removes it once this client
+	// leaves, since sshd leaves the file behind. Empty from an older client.
+	Forwards      map[string]string `protobuf:"bytes,34,rep,name=forwards,proto3" json:"forwards,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2136,6 +2147,13 @@ func (x *Open) GetRemoteClient() bool {
 		return x.RemoteClient
 	}
 	return false
+}
+
+func (x *Open) GetForwards() map[string]string {
+	if x != nil {
+		return x.Forwards
+	}
+	return nil
 }
 
 // TerminalGraphics reports what this client's terminal answered about drawing images, after Open.
@@ -7303,7 +7321,8 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\x06resize\x18\x03 \x01(\v2\x14.cm.server.v1.ResizeH\x00R\x06resize\x12.\n" +
 	"\x06detach\x18\x04 \x01(\v2\x14.cm.server.v1.DetachH\x00R\x06detach\x12M\n" +
 	"\x11terminal_graphics\x18\x05 \x01(\v2\x1e.cm.server.v1.TerminalGraphicsH\x00R\x10terminalGraphicsB\a\n" +
-	"\x05event\"\xbc\t\n" +
+	"\x05event\"\xb7\n" +
+	"\n" +
 	"\x04Open\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\rR\x04rows\x12\x12\n" +
@@ -7342,11 +7361,15 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"space_from\x18\x1f \x01(\tR\tspaceFrom\x12\x1b\n" +
 	"\tssh_agent\x18  \x01(\tR\bsshAgent\x12#\n" +
-	"\rremote_client\x18! \x01(\bR\fremoteClient\x1a<\n" +
+	"\rremote_client\x18! \x01(\bR\fremoteClient\x12<\n" +
+	"\bforwards\x18\" \x03(\v2 .cm.server.v1.Open.ForwardsEntryR\bforwards\x1a<\n" +
 	"\x0eClientEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
+	"\rForwardsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x12\n" +
 	"\x10_resume_from_seqJ\x04\b\a\x10\b\"5\n" +
@@ -7819,7 +7842,7 @@ func file_cm_server_v1_server_proto_rawDescGZIP() []byte {
 }
 
 var file_cm_server_v1_server_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_cm_server_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 107)
+var file_cm_server_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 108)
 var file_cm_server_v1_server_proto_goTypes = []any{
 	(ReportedState)(0),              // 0: cm.server.v1.ReportedState
 	(WaitState)(0),                  // 1: cm.server.v1.WaitState
@@ -7916,24 +7939,25 @@ var file_cm_server_v1_server_proto_goTypes = []any{
 	(*GetEnvResponse)(nil),          // 92: cm.server.v1.GetEnvResponse
 	nil,                             // 93: cm.server.v1.Open.ClientEnvEntry
 	nil,                             // 94: cm.server.v1.Open.TagsEntry
-	nil,                             // 95: cm.server.v1.TagRequest.SetEntry
-	nil,                             // 96: cm.server.v1.TagResponse.TagsEntry
-	nil,                             // 97: cm.server.v1.RemoveSpaceResponse.ErrorsEntry
-	nil,                             // 98: cm.server.v1.MoveResponse.MovedEntry
-	nil,                             // 99: cm.server.v1.MoveResponse.ErrorsEntry
-	nil,                             // 100: cm.server.v1.DetachResponse.DetachedEntry
-	nil,                             // 101: cm.server.v1.DetachResponse.ErrorsEntry
-	nil,                             // 102: cm.server.v1.UpgradeClientsResponse.AskedEntry
-	nil,                             // 103: cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
-	nil,                             // 104: cm.server.v1.UpgradeClientsResponse.ErrorsEntry
-	nil,                             // 105: cm.server.v1.Session.TagsEntry
-	nil,                             // 106: cm.server.v1.KillResponse.ErrorsEntry
-	nil,                             // 107: cm.server.v1.KillResponse.SurvivingEntry
-	nil,                             // 108: cm.server.v1.KillResponse.UnboundEntry
-	nil,                             // 109: cm.server.v1.ForgetResponse.ErrorsEntry
-	nil,                             // 110: cm.server.v1.ShelveResponse.ErrorsEntry
-	nil,                             // 111: cm.server.v1.RestoreResponse.ErrorsEntry
-	nil,                             // 112: cm.server.v1.GetEnvResponse.EnvEntry
+	nil,                             // 95: cm.server.v1.Open.ForwardsEntry
+	nil,                             // 96: cm.server.v1.TagRequest.SetEntry
+	nil,                             // 97: cm.server.v1.TagResponse.TagsEntry
+	nil,                             // 98: cm.server.v1.RemoveSpaceResponse.ErrorsEntry
+	nil,                             // 99: cm.server.v1.MoveResponse.MovedEntry
+	nil,                             // 100: cm.server.v1.MoveResponse.ErrorsEntry
+	nil,                             // 101: cm.server.v1.DetachResponse.DetachedEntry
+	nil,                             // 102: cm.server.v1.DetachResponse.ErrorsEntry
+	nil,                             // 103: cm.server.v1.UpgradeClientsResponse.AskedEntry
+	nil,                             // 104: cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
+	nil,                             // 105: cm.server.v1.UpgradeClientsResponse.ErrorsEntry
+	nil,                             // 106: cm.server.v1.Session.TagsEntry
+	nil,                             // 107: cm.server.v1.KillResponse.ErrorsEntry
+	nil,                             // 108: cm.server.v1.KillResponse.SurvivingEntry
+	nil,                             // 109: cm.server.v1.KillResponse.UnboundEntry
+	nil,                             // 110: cm.server.v1.ForgetResponse.ErrorsEntry
+	nil,                             // 111: cm.server.v1.ShelveResponse.ErrorsEntry
+	nil,                             // 112: cm.server.v1.RestoreResponse.ErrorsEntry
+	nil,                             // 113: cm.server.v1.GetEnvResponse.EnvEntry
 }
 var file_cm_server_v1_server_proto_depIdxs = []int32{
 	0,   // 0: cm.server.v1.ReportRequest.state:type_name -> cm.server.v1.ReportedState
@@ -7948,116 +7972,117 @@ var file_cm_server_v1_server_proto_depIdxs = []int32{
 	93,  // 9: cm.server.v1.Open.client_env:type_name -> cm.server.v1.Open.ClientEnvEntry
 	94,  // 10: cm.server.v1.Open.tags:type_name -> cm.server.v1.Open.TagsEntry
 	2,   // 11: cm.server.v1.Open.if_running:type_name -> cm.server.v1.IfRunning
-	34,  // 12: cm.server.v1.AttachResponse.opened:type_name -> cm.server.v1.Opened
-	35,  // 13: cm.server.v1.AttachResponse.output:type_name -> cm.server.v1.Output
-	36,  // 14: cm.server.v1.AttachResponse.exited:type_name -> cm.server.v1.Exited
-	33,  // 15: cm.server.v1.AttachResponse.metadata:type_name -> cm.server.v1.Metadata
-	32,  // 16: cm.server.v1.AttachResponse.detached:type_name -> cm.server.v1.Detached
-	31,  // 17: cm.server.v1.AttachResponse.query:type_name -> cm.server.v1.Query
-	30,  // 18: cm.server.v1.AttachResponse.hosting:type_name -> cm.server.v1.Hosting
-	24,  // 19: cm.server.v1.AttachResponse.images:type_name -> cm.server.v1.Images
-	95,  // 20: cm.server.v1.TagRequest.set:type_name -> cm.server.v1.TagRequest.SetEntry
-	96,  // 21: cm.server.v1.TagResponse.tags:type_name -> cm.server.v1.TagResponse.TagsEntry
-	43,  // 22: cm.server.v1.SpacesResponse.spaces:type_name -> cm.server.v1.Space
-	97,  // 23: cm.server.v1.RemoveSpaceResponse.errors:type_name -> cm.server.v1.RemoveSpaceResponse.ErrorsEntry
-	98,  // 24: cm.server.v1.MoveResponse.moved:type_name -> cm.server.v1.MoveResponse.MovedEntry
-	99,  // 25: cm.server.v1.MoveResponse.errors:type_name -> cm.server.v1.MoveResponse.ErrorsEntry
-	50,  // 26: cm.server.v1.ListSpaceMetaResponse.entries:type_name -> cm.server.v1.SpaceMetaEntry
-	50,  // 27: cm.server.v1.GetSpaceMetaResponse.entry:type_name -> cm.server.v1.SpaceMetaEntry
-	3,   // 28: cm.server.v1.CloseResponse.outcome:type_name -> cm.server.v1.CloseOutcome
-	100, // 29: cm.server.v1.DetachResponse.detached:type_name -> cm.server.v1.DetachResponse.DetachedEntry
-	101, // 30: cm.server.v1.DetachResponse.errors:type_name -> cm.server.v1.DetachResponse.ErrorsEntry
-	102, // 31: cm.server.v1.UpgradeClientsResponse.asked:type_name -> cm.server.v1.UpgradeClientsResponse.AskedEntry
-	103, // 32: cm.server.v1.UpgradeClientsResponse.already_current:type_name -> cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
-	104, // 33: cm.server.v1.UpgradeClientsResponse.errors:type_name -> cm.server.v1.UpgradeClientsResponse.ErrorsEntry
-	67,  // 34: cm.server.v1.ListResponse.sessions:type_name -> cm.server.v1.Session
-	4,   // 35: cm.server.v1.Session.state:type_name -> cm.server.v1.SessionState
-	105, // 36: cm.server.v1.Session.tags:type_name -> cm.server.v1.Session.TagsEntry
-	69,  // 37: cm.server.v1.Session.location:type_name -> cm.server.v1.LocationFrame
-	25,  // 38: cm.server.v1.Session.attached_clients:type_name -> cm.server.v1.AttachedClient
-	68,  // 39: cm.server.v1.Session.modes:type_name -> cm.server.v1.TerminalMode
-	106, // 40: cm.server.v1.KillResponse.errors:type_name -> cm.server.v1.KillResponse.ErrorsEntry
-	107, // 41: cm.server.v1.KillResponse.surviving:type_name -> cm.server.v1.KillResponse.SurvivingEntry
-	108, // 42: cm.server.v1.KillResponse.unbound:type_name -> cm.server.v1.KillResponse.UnboundEntry
-	109, // 43: cm.server.v1.ForgetResponse.errors:type_name -> cm.server.v1.ForgetResponse.ErrorsEntry
-	110, // 44: cm.server.v1.ShelveResponse.errors:type_name -> cm.server.v1.ShelveResponse.ErrorsEntry
-	111, // 45: cm.server.v1.RestoreResponse.errors:type_name -> cm.server.v1.RestoreResponse.ErrorsEntry
-	1,   // 46: cm.server.v1.SendRequest.wait_until:type_name -> cm.server.v1.WaitState
-	15,  // 47: cm.server.v1.SendResponse.wait:type_name -> cm.server.v1.WaitResponse
-	5,   // 48: cm.server.v1.HistoryRequest.format:type_name -> cm.server.v1.HistoryFormat
-	112, // 49: cm.server.v1.GetEnvResponse.env:type_name -> cm.server.v1.GetEnvResponse.EnvEntry
-	72,  // 50: cm.server.v1.KillResponse.SurvivingEntry.value:type_name -> cm.server.v1.SurvivingProcesses
-	21,  // 51: cm.server.v1.Server.Attach:input_type -> cm.server.v1.AttachRequest
-	65,  // 52: cm.server.v1.Server.List:input_type -> cm.server.v1.ListRequest
-	70,  // 53: cm.server.v1.Server.Kill:input_type -> cm.server.v1.KillRequest
-	73,  // 54: cm.server.v1.Server.Forget:input_type -> cm.server.v1.ForgetRequest
-	75,  // 55: cm.server.v1.Server.Shelve:input_type -> cm.server.v1.ShelveRequest
-	77,  // 56: cm.server.v1.Server.Restore:input_type -> cm.server.v1.RestoreRequest
-	85,  // 57: cm.server.v1.Server.Send:input_type -> cm.server.v1.SendRequest
-	87,  // 58: cm.server.v1.Server.History:input_type -> cm.server.v1.HistoryRequest
-	89,  // 59: cm.server.v1.Server.HistoryPage:input_type -> cm.server.v1.HistoryPageRequest
-	91,  // 60: cm.server.v1.Server.GetEnv:input_type -> cm.server.v1.GetEnvRequest
-	8,   // 61: cm.server.v1.Server.Report:input_type -> cm.server.v1.ReportRequest
-	10,  // 62: cm.server.v1.Server.SetResume:input_type -> cm.server.v1.SetResumeRequest
-	12,  // 63: cm.server.v1.Server.Read:input_type -> cm.server.v1.ReadRequest
-	14,  // 64: cm.server.v1.Server.Wait:input_type -> cm.server.v1.WaitRequest
-	16,  // 65: cm.server.v1.Server.Doctor:input_type -> cm.server.v1.DoctorRequest
-	37,  // 66: cm.server.v1.Server.Signal:input_type -> cm.server.v1.SignalRequest
-	39,  // 67: cm.server.v1.Server.Tag:input_type -> cm.server.v1.TagRequest
-	41,  // 68: cm.server.v1.Server.Spaces:input_type -> cm.server.v1.SpacesRequest
-	44,  // 69: cm.server.v1.Server.CreateSpace:input_type -> cm.server.v1.CreateSpaceRequest
-	46,  // 70: cm.server.v1.Server.RemoveSpace:input_type -> cm.server.v1.RemoveSpaceRequest
-	48,  // 71: cm.server.v1.Server.Move:input_type -> cm.server.v1.MoveRequest
-	51,  // 72: cm.server.v1.Server.ListSpaceMeta:input_type -> cm.server.v1.ListSpaceMetaRequest
-	53,  // 73: cm.server.v1.Server.GetSpaceMeta:input_type -> cm.server.v1.GetSpaceMetaRequest
-	55,  // 74: cm.server.v1.Server.SetSpaceMeta:input_type -> cm.server.v1.SetSpaceMetaRequest
-	57,  // 75: cm.server.v1.Server.RemoveSpaceMeta:input_type -> cm.server.v1.RemoveSpaceMetaRequest
-	81,  // 76: cm.server.v1.Server.Bind:input_type -> cm.server.v1.BindRequest
-	83,  // 77: cm.server.v1.Server.Unbind:input_type -> cm.server.v1.UnbindRequest
-	79,  // 78: cm.server.v1.Server.Switch:input_type -> cm.server.v1.SwitchRequest
-	61,  // 79: cm.server.v1.Server.Detach:input_type -> cm.server.v1.DetachRequest
-	59,  // 80: cm.server.v1.Server.Close:input_type -> cm.server.v1.CloseRequest
-	63,  // 81: cm.server.v1.Server.UpgradeClients:input_type -> cm.server.v1.UpgradeClientsRequest
-	6,   // 82: cm.server.v1.Server.Status:input_type -> cm.server.v1.StatusRequest
-	19,  // 83: cm.server.v1.Server.Shutdown:input_type -> cm.server.v1.ShutdownRequest
-	29,  // 84: cm.server.v1.Server.Attach:output_type -> cm.server.v1.AttachResponse
-	66,  // 85: cm.server.v1.Server.List:output_type -> cm.server.v1.ListResponse
-	71,  // 86: cm.server.v1.Server.Kill:output_type -> cm.server.v1.KillResponse
-	74,  // 87: cm.server.v1.Server.Forget:output_type -> cm.server.v1.ForgetResponse
-	76,  // 88: cm.server.v1.Server.Shelve:output_type -> cm.server.v1.ShelveResponse
-	78,  // 89: cm.server.v1.Server.Restore:output_type -> cm.server.v1.RestoreResponse
-	86,  // 90: cm.server.v1.Server.Send:output_type -> cm.server.v1.SendResponse
-	88,  // 91: cm.server.v1.Server.History:output_type -> cm.server.v1.HistoryResponse
-	90,  // 92: cm.server.v1.Server.HistoryPage:output_type -> cm.server.v1.HistoryPageResponse
-	92,  // 93: cm.server.v1.Server.GetEnv:output_type -> cm.server.v1.GetEnvResponse
-	9,   // 94: cm.server.v1.Server.Report:output_type -> cm.server.v1.ReportResponse
-	11,  // 95: cm.server.v1.Server.SetResume:output_type -> cm.server.v1.SetResumeResponse
-	13,  // 96: cm.server.v1.Server.Read:output_type -> cm.server.v1.ReadResponse
-	15,  // 97: cm.server.v1.Server.Wait:output_type -> cm.server.v1.WaitResponse
-	17,  // 98: cm.server.v1.Server.Doctor:output_type -> cm.server.v1.DoctorResponse
-	38,  // 99: cm.server.v1.Server.Signal:output_type -> cm.server.v1.SignalResponse
-	40,  // 100: cm.server.v1.Server.Tag:output_type -> cm.server.v1.TagResponse
-	42,  // 101: cm.server.v1.Server.Spaces:output_type -> cm.server.v1.SpacesResponse
-	45,  // 102: cm.server.v1.Server.CreateSpace:output_type -> cm.server.v1.CreateSpaceResponse
-	47,  // 103: cm.server.v1.Server.RemoveSpace:output_type -> cm.server.v1.RemoveSpaceResponse
-	49,  // 104: cm.server.v1.Server.Move:output_type -> cm.server.v1.MoveResponse
-	52,  // 105: cm.server.v1.Server.ListSpaceMeta:output_type -> cm.server.v1.ListSpaceMetaResponse
-	54,  // 106: cm.server.v1.Server.GetSpaceMeta:output_type -> cm.server.v1.GetSpaceMetaResponse
-	56,  // 107: cm.server.v1.Server.SetSpaceMeta:output_type -> cm.server.v1.SetSpaceMetaResponse
-	58,  // 108: cm.server.v1.Server.RemoveSpaceMeta:output_type -> cm.server.v1.RemoveSpaceMetaResponse
-	82,  // 109: cm.server.v1.Server.Bind:output_type -> cm.server.v1.BindResponse
-	84,  // 110: cm.server.v1.Server.Unbind:output_type -> cm.server.v1.UnbindResponse
-	80,  // 111: cm.server.v1.Server.Switch:output_type -> cm.server.v1.SwitchResponse
-	62,  // 112: cm.server.v1.Server.Detach:output_type -> cm.server.v1.DetachResponse
-	60,  // 113: cm.server.v1.Server.Close:output_type -> cm.server.v1.CloseResponse
-	64,  // 114: cm.server.v1.Server.UpgradeClients:output_type -> cm.server.v1.UpgradeClientsResponse
-	7,   // 115: cm.server.v1.Server.Status:output_type -> cm.server.v1.StatusResponse
-	20,  // 116: cm.server.v1.Server.Shutdown:output_type -> cm.server.v1.ShutdownResponse
-	84,  // [84:117] is the sub-list for method output_type
-	51,  // [51:84] is the sub-list for method input_type
-	51,  // [51:51] is the sub-list for extension type_name
-	51,  // [51:51] is the sub-list for extension extendee
-	0,   // [0:51] is the sub-list for field type_name
+	95,  // 12: cm.server.v1.Open.forwards:type_name -> cm.server.v1.Open.ForwardsEntry
+	34,  // 13: cm.server.v1.AttachResponse.opened:type_name -> cm.server.v1.Opened
+	35,  // 14: cm.server.v1.AttachResponse.output:type_name -> cm.server.v1.Output
+	36,  // 15: cm.server.v1.AttachResponse.exited:type_name -> cm.server.v1.Exited
+	33,  // 16: cm.server.v1.AttachResponse.metadata:type_name -> cm.server.v1.Metadata
+	32,  // 17: cm.server.v1.AttachResponse.detached:type_name -> cm.server.v1.Detached
+	31,  // 18: cm.server.v1.AttachResponse.query:type_name -> cm.server.v1.Query
+	30,  // 19: cm.server.v1.AttachResponse.hosting:type_name -> cm.server.v1.Hosting
+	24,  // 20: cm.server.v1.AttachResponse.images:type_name -> cm.server.v1.Images
+	96,  // 21: cm.server.v1.TagRequest.set:type_name -> cm.server.v1.TagRequest.SetEntry
+	97,  // 22: cm.server.v1.TagResponse.tags:type_name -> cm.server.v1.TagResponse.TagsEntry
+	43,  // 23: cm.server.v1.SpacesResponse.spaces:type_name -> cm.server.v1.Space
+	98,  // 24: cm.server.v1.RemoveSpaceResponse.errors:type_name -> cm.server.v1.RemoveSpaceResponse.ErrorsEntry
+	99,  // 25: cm.server.v1.MoveResponse.moved:type_name -> cm.server.v1.MoveResponse.MovedEntry
+	100, // 26: cm.server.v1.MoveResponse.errors:type_name -> cm.server.v1.MoveResponse.ErrorsEntry
+	50,  // 27: cm.server.v1.ListSpaceMetaResponse.entries:type_name -> cm.server.v1.SpaceMetaEntry
+	50,  // 28: cm.server.v1.GetSpaceMetaResponse.entry:type_name -> cm.server.v1.SpaceMetaEntry
+	3,   // 29: cm.server.v1.CloseResponse.outcome:type_name -> cm.server.v1.CloseOutcome
+	101, // 30: cm.server.v1.DetachResponse.detached:type_name -> cm.server.v1.DetachResponse.DetachedEntry
+	102, // 31: cm.server.v1.DetachResponse.errors:type_name -> cm.server.v1.DetachResponse.ErrorsEntry
+	103, // 32: cm.server.v1.UpgradeClientsResponse.asked:type_name -> cm.server.v1.UpgradeClientsResponse.AskedEntry
+	104, // 33: cm.server.v1.UpgradeClientsResponse.already_current:type_name -> cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
+	105, // 34: cm.server.v1.UpgradeClientsResponse.errors:type_name -> cm.server.v1.UpgradeClientsResponse.ErrorsEntry
+	67,  // 35: cm.server.v1.ListResponse.sessions:type_name -> cm.server.v1.Session
+	4,   // 36: cm.server.v1.Session.state:type_name -> cm.server.v1.SessionState
+	106, // 37: cm.server.v1.Session.tags:type_name -> cm.server.v1.Session.TagsEntry
+	69,  // 38: cm.server.v1.Session.location:type_name -> cm.server.v1.LocationFrame
+	25,  // 39: cm.server.v1.Session.attached_clients:type_name -> cm.server.v1.AttachedClient
+	68,  // 40: cm.server.v1.Session.modes:type_name -> cm.server.v1.TerminalMode
+	107, // 41: cm.server.v1.KillResponse.errors:type_name -> cm.server.v1.KillResponse.ErrorsEntry
+	108, // 42: cm.server.v1.KillResponse.surviving:type_name -> cm.server.v1.KillResponse.SurvivingEntry
+	109, // 43: cm.server.v1.KillResponse.unbound:type_name -> cm.server.v1.KillResponse.UnboundEntry
+	110, // 44: cm.server.v1.ForgetResponse.errors:type_name -> cm.server.v1.ForgetResponse.ErrorsEntry
+	111, // 45: cm.server.v1.ShelveResponse.errors:type_name -> cm.server.v1.ShelveResponse.ErrorsEntry
+	112, // 46: cm.server.v1.RestoreResponse.errors:type_name -> cm.server.v1.RestoreResponse.ErrorsEntry
+	1,   // 47: cm.server.v1.SendRequest.wait_until:type_name -> cm.server.v1.WaitState
+	15,  // 48: cm.server.v1.SendResponse.wait:type_name -> cm.server.v1.WaitResponse
+	5,   // 49: cm.server.v1.HistoryRequest.format:type_name -> cm.server.v1.HistoryFormat
+	113, // 50: cm.server.v1.GetEnvResponse.env:type_name -> cm.server.v1.GetEnvResponse.EnvEntry
+	72,  // 51: cm.server.v1.KillResponse.SurvivingEntry.value:type_name -> cm.server.v1.SurvivingProcesses
+	21,  // 52: cm.server.v1.Server.Attach:input_type -> cm.server.v1.AttachRequest
+	65,  // 53: cm.server.v1.Server.List:input_type -> cm.server.v1.ListRequest
+	70,  // 54: cm.server.v1.Server.Kill:input_type -> cm.server.v1.KillRequest
+	73,  // 55: cm.server.v1.Server.Forget:input_type -> cm.server.v1.ForgetRequest
+	75,  // 56: cm.server.v1.Server.Shelve:input_type -> cm.server.v1.ShelveRequest
+	77,  // 57: cm.server.v1.Server.Restore:input_type -> cm.server.v1.RestoreRequest
+	85,  // 58: cm.server.v1.Server.Send:input_type -> cm.server.v1.SendRequest
+	87,  // 59: cm.server.v1.Server.History:input_type -> cm.server.v1.HistoryRequest
+	89,  // 60: cm.server.v1.Server.HistoryPage:input_type -> cm.server.v1.HistoryPageRequest
+	91,  // 61: cm.server.v1.Server.GetEnv:input_type -> cm.server.v1.GetEnvRequest
+	8,   // 62: cm.server.v1.Server.Report:input_type -> cm.server.v1.ReportRequest
+	10,  // 63: cm.server.v1.Server.SetResume:input_type -> cm.server.v1.SetResumeRequest
+	12,  // 64: cm.server.v1.Server.Read:input_type -> cm.server.v1.ReadRequest
+	14,  // 65: cm.server.v1.Server.Wait:input_type -> cm.server.v1.WaitRequest
+	16,  // 66: cm.server.v1.Server.Doctor:input_type -> cm.server.v1.DoctorRequest
+	37,  // 67: cm.server.v1.Server.Signal:input_type -> cm.server.v1.SignalRequest
+	39,  // 68: cm.server.v1.Server.Tag:input_type -> cm.server.v1.TagRequest
+	41,  // 69: cm.server.v1.Server.Spaces:input_type -> cm.server.v1.SpacesRequest
+	44,  // 70: cm.server.v1.Server.CreateSpace:input_type -> cm.server.v1.CreateSpaceRequest
+	46,  // 71: cm.server.v1.Server.RemoveSpace:input_type -> cm.server.v1.RemoveSpaceRequest
+	48,  // 72: cm.server.v1.Server.Move:input_type -> cm.server.v1.MoveRequest
+	51,  // 73: cm.server.v1.Server.ListSpaceMeta:input_type -> cm.server.v1.ListSpaceMetaRequest
+	53,  // 74: cm.server.v1.Server.GetSpaceMeta:input_type -> cm.server.v1.GetSpaceMetaRequest
+	55,  // 75: cm.server.v1.Server.SetSpaceMeta:input_type -> cm.server.v1.SetSpaceMetaRequest
+	57,  // 76: cm.server.v1.Server.RemoveSpaceMeta:input_type -> cm.server.v1.RemoveSpaceMetaRequest
+	81,  // 77: cm.server.v1.Server.Bind:input_type -> cm.server.v1.BindRequest
+	83,  // 78: cm.server.v1.Server.Unbind:input_type -> cm.server.v1.UnbindRequest
+	79,  // 79: cm.server.v1.Server.Switch:input_type -> cm.server.v1.SwitchRequest
+	61,  // 80: cm.server.v1.Server.Detach:input_type -> cm.server.v1.DetachRequest
+	59,  // 81: cm.server.v1.Server.Close:input_type -> cm.server.v1.CloseRequest
+	63,  // 82: cm.server.v1.Server.UpgradeClients:input_type -> cm.server.v1.UpgradeClientsRequest
+	6,   // 83: cm.server.v1.Server.Status:input_type -> cm.server.v1.StatusRequest
+	19,  // 84: cm.server.v1.Server.Shutdown:input_type -> cm.server.v1.ShutdownRequest
+	29,  // 85: cm.server.v1.Server.Attach:output_type -> cm.server.v1.AttachResponse
+	66,  // 86: cm.server.v1.Server.List:output_type -> cm.server.v1.ListResponse
+	71,  // 87: cm.server.v1.Server.Kill:output_type -> cm.server.v1.KillResponse
+	74,  // 88: cm.server.v1.Server.Forget:output_type -> cm.server.v1.ForgetResponse
+	76,  // 89: cm.server.v1.Server.Shelve:output_type -> cm.server.v1.ShelveResponse
+	78,  // 90: cm.server.v1.Server.Restore:output_type -> cm.server.v1.RestoreResponse
+	86,  // 91: cm.server.v1.Server.Send:output_type -> cm.server.v1.SendResponse
+	88,  // 92: cm.server.v1.Server.History:output_type -> cm.server.v1.HistoryResponse
+	90,  // 93: cm.server.v1.Server.HistoryPage:output_type -> cm.server.v1.HistoryPageResponse
+	92,  // 94: cm.server.v1.Server.GetEnv:output_type -> cm.server.v1.GetEnvResponse
+	9,   // 95: cm.server.v1.Server.Report:output_type -> cm.server.v1.ReportResponse
+	11,  // 96: cm.server.v1.Server.SetResume:output_type -> cm.server.v1.SetResumeResponse
+	13,  // 97: cm.server.v1.Server.Read:output_type -> cm.server.v1.ReadResponse
+	15,  // 98: cm.server.v1.Server.Wait:output_type -> cm.server.v1.WaitResponse
+	17,  // 99: cm.server.v1.Server.Doctor:output_type -> cm.server.v1.DoctorResponse
+	38,  // 100: cm.server.v1.Server.Signal:output_type -> cm.server.v1.SignalResponse
+	40,  // 101: cm.server.v1.Server.Tag:output_type -> cm.server.v1.TagResponse
+	42,  // 102: cm.server.v1.Server.Spaces:output_type -> cm.server.v1.SpacesResponse
+	45,  // 103: cm.server.v1.Server.CreateSpace:output_type -> cm.server.v1.CreateSpaceResponse
+	47,  // 104: cm.server.v1.Server.RemoveSpace:output_type -> cm.server.v1.RemoveSpaceResponse
+	49,  // 105: cm.server.v1.Server.Move:output_type -> cm.server.v1.MoveResponse
+	52,  // 106: cm.server.v1.Server.ListSpaceMeta:output_type -> cm.server.v1.ListSpaceMetaResponse
+	54,  // 107: cm.server.v1.Server.GetSpaceMeta:output_type -> cm.server.v1.GetSpaceMetaResponse
+	56,  // 108: cm.server.v1.Server.SetSpaceMeta:output_type -> cm.server.v1.SetSpaceMetaResponse
+	58,  // 109: cm.server.v1.Server.RemoveSpaceMeta:output_type -> cm.server.v1.RemoveSpaceMetaResponse
+	82,  // 110: cm.server.v1.Server.Bind:output_type -> cm.server.v1.BindResponse
+	84,  // 111: cm.server.v1.Server.Unbind:output_type -> cm.server.v1.UnbindResponse
+	80,  // 112: cm.server.v1.Server.Switch:output_type -> cm.server.v1.SwitchResponse
+	62,  // 113: cm.server.v1.Server.Detach:output_type -> cm.server.v1.DetachResponse
+	60,  // 114: cm.server.v1.Server.Close:output_type -> cm.server.v1.CloseResponse
+	64,  // 115: cm.server.v1.Server.UpgradeClients:output_type -> cm.server.v1.UpgradeClientsResponse
+	7,   // 116: cm.server.v1.Server.Status:output_type -> cm.server.v1.StatusResponse
+	20,  // 117: cm.server.v1.Server.Shutdown:output_type -> cm.server.v1.ShutdownResponse
+	85,  // [85:118] is the sub-list for method output_type
+	52,  // [52:85] is the sub-list for method input_type
+	52,  // [52:52] is the sub-list for extension type_name
+	52,  // [52:52] is the sub-list for extension extendee
+	0,   // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_cm_server_v1_server_proto_init() }
@@ -8093,7 +8118,7 @@ func file_cm_server_v1_server_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cm_server_v1_server_proto_rawDesc), len(file_cm_server_v1_server_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   107,
+			NumMessages:   108,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

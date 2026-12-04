@@ -135,6 +135,8 @@ func openOptionsFrom(open *serverv1.Open) OpenOptions {
 		// Carried so a reader is not given a new shell in place of the session it asked to observe.
 		ReadOnly: open.ReadOnly,
 		SSHAgent: open.SshAgent,
+		// As the client sent them. Attach keeps only the ones it will follow; see usableForwards.
+		Forwards: open.Forwards,
 	}
 }
 
@@ -180,6 +182,7 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 	}
 
 	opts := openOptionsFrom(open)
+	opts.Forwards = usableForwards(s.mgr.log, opts.Forwards)
 	if opts.Space == "" {
 		// space_from from a current client; inside_session covers a nested attach from an older one.
 		opts.InheritSpace = s.parentSpace(ctx, cmp.Or(open.SpaceFrom, open.InsideSession))
@@ -207,7 +210,7 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 	// locally names a socket on that machine, and the link is the one path here that leads to its agent.
 	clientEnv := open.ClientEnv
 	if open.RemoteClient {
-		clientEnv = sess.agentEnv(clientEnv)
+		clientEnv = sess.agentEnv(clientEnv, opts.Forwards)
 	}
 	if len(clientEnv) > 0 {
 		if err := s.mgr.store.Apply(ctx, sess.id, store.Update{Env: clientEnv}); err != nil {
@@ -251,7 +254,7 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 	}
 	// After markReadOnly, so a follower's agent is never followed even for an instant, and before sizing and
 	// the restore, so the creating client's agent is in place by the time its shell first prompts.
-	sess.noteClientAgent(tok, open.SshAgent)
+	sess.noteClientSockets(tok, open.SshAgent, opts.Forwards)
 
 	// Sized before the screen is taken, so the snapshot below describes this client's width. Whether
 	// this client's size wins depends on the configured policy, which only matters once several

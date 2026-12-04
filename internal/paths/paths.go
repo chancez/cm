@@ -164,6 +164,16 @@ func (d Dirs) AgentSocket(session string) string {
 	return filepath.Join(d.Runtime, AgentSocketPrefix+session+AgentSocketSuffix)
 }
 
+// ForwardSocketPrefix starts ForwardSocket's name, which is the prefix, a session ID, '-', the variable,
+// then AgentSocketSuffix. IDs hold no '-', so a sweep reads the ID back up to the first one.
+const ForwardSocketPrefix = "fwd-"
+
+// ForwardSocket is the link a session is given for a socket a client forwards besides its agent, named by
+// the variable a program finds it through, such as FNOX_FORWARD_SOCK. See serverv1.Open.forwards.
+func (d Dirs) ForwardSocket(session, variable string) string {
+	return filepath.Join(d.Runtime, ForwardSocketPrefix+session+"-"+variable+AgentSocketSuffix)
+}
+
 // ServerStartErr is where a server spawned in the background has its stderr captured.
 //
 // In the runtime directory rather than alongside the logs, and for two reasons. It is about one attempt to

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -516,6 +517,9 @@ func (m *Manager) adopt(
 	// Unknown target: an adopted session's link leads wherever the last server left it, which is a client
 	// that has since reconnected over a new connection, so the first client to return repoints it.
 	sess.setAgentLink(m.agentLink(rec.ID), "")
+	// Forward links are named for their variable, so one a shell here already holds is found again under
+	// the same path when a client next offers that variable.
+	sess.setForwardLinks(func(variable string) string { return m.forwardLink(rec.ID, variable) })
 	// Labelled from the store, so a session adopted after a server restart is described by the name a
 	// person knows it by rather than by its ID. Without this every message about an adopted session, and
 	// every doctor finding, names something the user never typed.
@@ -1029,6 +1033,9 @@ type OpenOptions struct {
 	// SSHAgent is the agent socket the creating client offers, a path on this machine, so a session this
 	// creates has its agent link in place before its shell starts. See prepareAgent.
 	SSHAgent string
+	// Forwards are the other sockets the creating client forwards, by variable, as paths on this machine
+	// already checked by usableForwards. See prepareForwards.
+	Forwards map[string]string
 	// IfRunning decides what a command does when the session is already running. Without a command it has
 	// no effect, since attaching drops nothing. See refuseRunning.
 	IfRunning IfRunning
@@ -1479,8 +1486,10 @@ func (m *Manager) create(ctx context.Context, opts OpenOptions) (*Session, error
 		}
 	}
 
-	// An agent from the first prompt, for a shell that would otherwise have none.
+	// An agent from the first prompt, for a shell that would otherwise have none, and the same for each
+	// forward.
 	agentLink := m.prepareAgent(&opts)
+	forwardLinks := m.prepareForwards(&opts)
 
 	// A command to bring back goes to the shell in its environment as well, for cm's integration to start
 	// itself, and is typed in only if the shell does not take it. Command is empty here, so this is always the
@@ -1505,6 +1514,9 @@ func (m *Manager) create(ctx context.Context, opts OpenOptions) (*Session, error
 	}
 	if agentLink != "" {
 		sess.setAgentLink(agentLink, opts.SSHAgent)
+	}
+	for variable, link := range forwardLinks {
+		sess.setLink(variable, link, opts.Forwards[variable])
 	}
 	if typed != nil {
 		go m.typeCommand(sess, *typed)
@@ -1575,18 +1587,78 @@ func (m *Manager) prepareAgent(opts *OpenOptions) string {
 	return link
 }
 
-// sweepAgentLinks removes the agent sockets of sessions this server does not hold, which a server that
-// stopped uncleanly leaves behind. Called once adoption has finished, since a session revived later
-// points its own link again.
+// forwardLink is the link for a session's forwarded variable, or empty when the path would not fit a unix
+// socket.
+func (m *Manager) forwardLink(id, variable string) string {
+	link := m.dirs.ForwardSocket(id, variable)
+	if paths.CheckSocketPath(link) != nil {
+		return ""
+	}
+	return link
+}
+
+// prepareForwards is prepareAgent for the other sockets the creating client forwards: each gets a link
+// pointed before the shell starts and named by its variable in the shell's environment. A variable the
+// environment already sets is left alone. A forward the client does not offer is not set at all, rather
+// than set to a link that leads nowhere: fnox, the first user, then fails every forwarded secret instead
+// of resolving it locally. Returns the links made, by variable.
+func (m *Manager) prepareForwards(opts *OpenOptions) map[string]string {
+	if len(opts.Forwards) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(opts.Env))
+	for _, kv := range opts.Env {
+		if name, _, ok := strings.Cut(kv, "="); ok {
+			set[name] = true
+		}
+	}
+	var links map[string]string
+	env := slices.Clone(opts.Env)
+	for _, variable := range slices.Sorted(maps.Keys(opts.Forwards)) {
+		if set[variable] {
+			continue
+		}
+		link := m.forwardLink(opts.id, variable)
+		if link == "" {
+			continue
+		}
+		if err := sshagent.Point(link, opts.Forwards[variable]); err != nil {
+			m.log.Warn("preparing a session's forwarded socket failed",
+				"session", opts.id, "variable", variable, "error", err)
+			continue
+		}
+		if links == nil {
+			links = make(map[string]string, len(opts.Forwards))
+		}
+		links[variable] = link
+		env = append(env, variable+"="+link)
+	}
+	opts.Env = env
+	return links
+}
+
+// sweepAgentLinks removes the agent and forward links of sessions this server does not hold, which a
+// server that stopped uncleanly leaves behind. Called once adoption has finished, since a session revived
+// later points its own links again.
 func (m *Manager) sweepAgentLinks() {
-	matches, err := filepath.Glob(filepath.Join(m.dirs.Runtime, paths.AgentSocketPrefix+"*"+paths.AgentSocketSuffix))
+	agents, err := filepath.Glob(filepath.Join(m.dirs.Runtime, paths.AgentSocketPrefix+"*"+paths.AgentSocketSuffix))
+	if err != nil {
+		return
+	}
+	forwards, err := filepath.Glob(filepath.Join(m.dirs.Runtime, paths.ForwardSocketPrefix+"*"+paths.AgentSocketSuffix))
 	if err != nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, path := range matches {
-		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), paths.AgentSocketPrefix), paths.AgentSocketSuffix)
+	for _, path := range slices.Concat(agents, forwards) {
+		name := filepath.Base(path)
+		var id string
+		if rest, ok := strings.CutPrefix(name, paths.ForwardSocketPrefix); ok {
+			id, _, _ = strings.Cut(rest, "-")
+		} else {
+			id = strings.TrimSuffix(strings.TrimPrefix(name, paths.AgentSocketPrefix), paths.AgentSocketSuffix)
+		}
 		if _, live := m.sessions[id]; live {
 			continue
 		}

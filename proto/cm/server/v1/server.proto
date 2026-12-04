@@ -715,6 +715,18 @@ message Open {
   // socket on the client's machine. False from an older client, whose remote session gets no agent, which
   // is what it got before.
   bool remote_client = 33;
+
+  // Unix sockets this client forwards to the session besides its agent, by the environment variable a
+  // program finds each through, as socket paths on the *server's* machine: for a remote client, the far
+  // ends of the `ssh -R` forwards on its connection. FNOX_FORWARD_SOCK for fnox is the case it was built
+  // for.
+  //
+  // Handled as ssh_agent is: the session gets a link per variable that leads to the socket of whichever
+  // client is driving it. A session created by this client is born with each variable naming its link; a
+  // variable no client offered at creation is not set, so a program reading it finds nothing rather than a
+  // dead socket. The server follows only a socket owned by its own user, and removes it once this client
+  // leaves, since sshd leaves the file behind. Empty from an older client.
+  map<string, string> forwards = 34;
 }
 
 // IfRunning is what an Open carrying a command does when its session is already running.

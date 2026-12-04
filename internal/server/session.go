@@ -368,6 +368,8 @@ type Session struct {
 	// agent. See syncLinks. linksMu serializes repointing them, outside mu since it is filesystem work.
 	links   map[string]*socketLink
 	linksMu sync.Mutex
+	// forwardLink is where a link for a forwarded variable goes. See setForwardLinks.
+	forwardLink func(variable string) string
 	// attachOrder increases with each attach.
 	attachOrder uint64
 	// watched records that a client attached in order to display the session, as opposed to one that
@@ -2910,12 +2912,14 @@ func (s *Session) reserveClientLocked() *attachToken {
 // never arrived, and under ResizeSmallest it would resize the session twice for one failed attach.
 func (s *Session) releaseClient(tok *attachToken) {
 	s.mu.Lock()
+	forwards := s.takeClientForwardsLocked(tok)
 	delete(s.clientSizes, tok)
 	if s.leader == tok {
 		s.leader = nil
 	}
 	s.mu.Unlock()
 	s.syncLinks()
+	removeForwards(s.log, forwards)
 }
 
 // attach registers a subscriber and returns it along with the sequence number its stream
@@ -3639,6 +3643,7 @@ func (s *Session) detach(a attachment) (last bool) {
 			}
 		}
 		ready := s.takeReadyLocked()
+		forwards := s.takeClientForwardsLocked(a.token)
 		s.mu.Unlock()
 		s.writeReplies(ready)
 
@@ -3649,8 +3654,10 @@ func (s *Session) detach(a attachment) (last bool) {
 				s.log.Warn("resizing after a client detached failed", "error", err)
 			}
 		}
-		// Its agent goes with it, since the socket sshd made for its connection is about to.
+		// Its agent goes with it, since the socket sshd made for its connection is about to, and so do its
+		// forwards, whose files sshd leaves behind.
 		s.syncLinks()
+		removeForwards(s.log, forwards)
 	}
 	return s.clients.Add(-1) == 0
 }
