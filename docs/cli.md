@@ -109,11 +109,14 @@ answer completes nothing rather than holding the prompt.
 
 ```
 cm forward dev 3000                    # dev's localhost:3000 at localhost:3000 here
-cm forward dev 5433:db.internal:5432
+cm forward dev 8080:3000               # dev's localhost:3000 at localhost:8080 here
+cm forward dev 5433:db.internal:5432   # db.internal:5432 as dev resolves it
 cm forward --cancel dev 3000
 ```
 
-`ssh -L` on cm's shared connection to the host, for a port found while working; ports a host always needs
+`ssh -L` on cm's shared connection to the host, for a port found while working. `PORT:HOSTPORT` is not
+ssh's syntax, where two parts are a bind address and a port; cm takes no bind address, so the two-part
+form means a different port on the host's own localhost. ports a host always needs
 go in its `local_forwards` (docs/config.md). Run here, not in the remote session: the listener is on this
 machine. A forward lasts while any client to the host is attached from here, and for
 `connection_persist` after the last one detaches, so with nothing attached it lasts only that long. A port

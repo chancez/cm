@@ -732,7 +732,7 @@ func TestRemotesRefuses(t *testing.T) {
 		{name: "a name with a colon", body: "[remote.hosts.\"a:b\"]\n"},
 		{name: "a bad address", body: "[remote.hosts.x]\naddress = \"http://x\"\n"},
 		{name: "a bad persist", body: "[remote.hosts.x]\nconnection_persist = \"soon\"\n"},
-		{name: "a bad local forward", body: "[remote.hosts.x]\nlocal_forwards = [\"3000:3000\"]\n"},
+		{name: "a bad local forward", body: "[remote.hosts.x]\nlocal_forwards = [\"3000:http\"]\n"},
 		{name: "a bad local name", body: "[remote]\nlocal_name = \"a:b\"\n"},
 	} {
 		cfg, err := Load(writeConfig(t, tc.body))

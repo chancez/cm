@@ -19,7 +19,10 @@ func TestParseLocalForward(t *testing.T) {
 		{in: "http", wantErr: true},
 		{in: "0", wantErr: true},
 		{in: "70000", wantErr: true},
-		{in: "3000:3000", wantErr: true},
+		// A different port on the far end's own localhost, the common case after the bare port.
+		{in: "8080:3000", want: LocalForward{Port: 8080, Host: "localhost", HostPort: 3000}},
+		{in: "8080:", wantErr: true},
+		{in: ":3000", wantErr: true},
 		{in: "3000::3000", wantErr: true},
 		{in: "3000:localhost:x", wantErr: true},
 		// A bind address is not taken. See ParseLocalForward.

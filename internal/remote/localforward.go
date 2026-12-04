@@ -24,7 +24,8 @@ type LocalForward struct {
 }
 
 // ParseLocalForward reads a forward as config and `cm forward` spell it: a bare port, which forwards the
-// same port on the far end's localhost, or ssh's own port:host:hostport.
+// same port on the far end's localhost; port:hostport, a different port there; or ssh's own
+// port:host:hostport.
 //
 // No bind address. Without GatewayPorts ssh binds loopback whatever it is given, and anything wider is an
 // open port on whatever network the laptop is on, which deserves a line of ssh config written on purpose.
@@ -37,6 +38,18 @@ func ParseLocalForward(s string) (LocalForward, error) {
 			return LocalForward{}, fmt.Errorf("forward %q: %w", s, err)
 		}
 		return LocalForward{Port: port, Host: "localhost", HostPort: port}, nil
+	case 2:
+		// Not ssh's syntax, where two parts are bind_address:port. Here a bind address is refused anyway, so
+		// the two-part form is free for the common case of a different port on the far end's own localhost.
+		port, err := parsePort(parts[0])
+		if err != nil {
+			return LocalForward{}, fmt.Errorf("forward %q: %w", s, err)
+		}
+		hostPort, err := parsePort(parts[1])
+		if err != nil {
+			return LocalForward{}, fmt.Errorf("forward %q: %w", s, err)
+		}
+		return LocalForward{Port: port, Host: "localhost", HostPort: hostPort}, nil
 	case 3:
 		port, err := parsePort(parts[0])
 		if err != nil {
@@ -51,7 +64,7 @@ func ParseLocalForward(s string) (LocalForward, error) {
 		}
 		return LocalForward{Port: port, Host: parts[1], HostPort: hostPort}, nil
 	default:
-		return LocalForward{}, fmt.Errorf("forward %q: want PORT or PORT:HOST:HOSTPORT", s)
+		return LocalForward{}, fmt.Errorf("forward %q: want PORT, PORT:HOSTPORT or PORT:HOST:HOSTPORT", s)
 	}
 }
 

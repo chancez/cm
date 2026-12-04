@@ -16,12 +16,17 @@ import (
 func newForwardCommand(g *globals) *cobra.Command {
 	var cancel bool
 	cmd := &cobra.Command{
-		Use:   "forward HOST PORT[:HOST:HOSTPORT]...",
+		Use:   "forward HOST PORT[:[HOST:]HOSTPORT]...",
 		Short: "make ports on a remote host reachable on this machine",
-		Long: `Forward ports on a remote host to the same ports on this machine's localhost, the way ssh -L does.
+		Long: `Forward ports on a remote host to this machine's localhost, the way ssh -L does.
 
 HOST is a name from [remote.hosts] or an address, as --remote takes. A bare PORT forwards that port on
-the host's own localhost; PORT:HOST:HOSTPORT names another host as the remote side resolves it.
+the host's own localhost to the same port here; PORT:HOSTPORT forwards the host's HOSTPORT to PORT here;
+PORT:HOST:HOSTPORT names another host as the remote side resolves it.
+
+  cm forward dev 3000                    # dev's localhost:3000 at localhost:3000
+  cm forward dev 8080:3000               # dev's localhost:3000 at localhost:8080
+  cm forward dev 5433:db.internal:5432   # db.internal:5432, as dev resolves it, at localhost:5433
 
 The forward lives on cm's shared ssh connection to HOST, which every client attached to HOST from this
 machine keeps open: it lasts while any of them is attached, and for remote.connection_persist after the

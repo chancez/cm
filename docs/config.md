@@ -713,7 +713,7 @@ connection_persist = "10m"
 
 [remote.hosts.dev]
 address = "ssh://chancez-dev"
-local_forwards = ["3000", "5433:db.internal:5432"]
+local_forwards = ["3000", "8080:3000", "5433:db.internal:5432"]
 ```
 
 Names a remote, so `--remote server` means it and `server:@a7k2m9x4` names a session on it. Every key
@@ -730,8 +730,9 @@ one command line works from every host. `local_name` is the one thing that diffe
 as resolved and fails on one that is not usable, rather than the command that first names it failing.
 
 `local_forwards` are ports on the host made reachable on this machine's localhost while a client to it is
-attached from here, as `ssh -L` would: `"3000"` is port 3000 on the host itself, `"5433:db.internal:5432"`
-is `db.internal:5432` as the host resolves it, at localhost:5433 here. They live on cm's shared connection
+attached from here, as `ssh -L` would: `"3000"` is port 3000 on the host itself, `"8080:3000"` is that
+port at localhost:8080 here, and `"5433:db.internal:5432"` is `db.internal:5432` as the host resolves it,
+at localhost:5433 here. They live on cm's shared connection
 to the host, so they last while any window to it is open and for `connection_persist` after the last one
 closes; `0` there leaves them nowhere to live, and none are set up. A port already in use here costs that
 forward, logged to the client log, and never the attachment. Per host only, since a port binds once per
