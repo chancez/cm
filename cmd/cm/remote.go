@@ -633,10 +633,9 @@ var machineLocal = map[string]bool{
 	"logs client": true,
 	"logs server": true,
 	"logs shim":   true,
-	// A server's own lifetime, and a process on this machine either way. `server stop` is the exception,
-	// below, because stopping one is an RPC and works wherever the server is.
-	"server":         true,
-	"server restart": true,
+	// A server's own lifetime, and a process on this machine either way. `server stop` and `server restart`
+	// are the exceptions, below: stopping one is an RPC, and a restart is run on the host over ssh.
+	"server": true,
 	// The far end of somebody else's remote connection. Pointing it at a third machine would be a chain
 	// nothing asks for and nothing tests.
 	"server proxy": true,
@@ -711,6 +710,9 @@ var remoteCapable = map[string]bool{
 	"version": true,
 	// Stopping a server is an RPC, unlike starting or replacing one, so it works wherever the server is.
 	"server stop": true,
+	// Not an RPC: the restart runs on the host over a fresh ssh login, after closing this machine's shared
+	// connections, so the server it starts gets the login as it is now. See restartRemoteServer.
+	"server restart": true,
 	// The attachment itself, and the picker that hands a session to one. The terminal stays here and the
 	// session is there, which is the whole point of --remote rather than a limitation of it.
 	"attach": true,

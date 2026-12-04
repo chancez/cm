@@ -229,9 +229,19 @@ The new server inherits the environment of the shell that runs this, and that is
 what a session falls back to for anything its own client does not supply. It does
 not inherit anything describing a terminal or a session: a server drops those on
 startup, since it holds them for whichever shell happened to start it and every
-session would otherwise pick them up.`,
+session would otherwise pick them up.
+
+With --remote, the remote server is replaced by one started from a fresh ssh login,
+for a change to the remote user's login such as a new group: cm's shared ssh
+connections to the host are closed first, since a server started through one
+inherits the login that opened it, and the restart runs over a connection of its
+own. Sessions keep the groups they started with; the ones that differ from a fresh
+login are listed afterwards, as 'cm doctor' on the host reports them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if g.remote != "" {
+				return g.restartRemoteServer(cmd.Context(), os.Stdout)
+			}
 			dirs, err := g.dirs()
 			if err != nil {
 				return err
