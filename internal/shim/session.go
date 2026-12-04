@@ -62,6 +62,9 @@ type Config struct {
 	Command []string
 	// Dir is the working directory. Empty means inherit.
 	Dir string
+	// Notice is written to the terminal before the command starts, so it sits above the first prompt. Lines
+	// are separated by newlines. Empty says nothing.
+	Notice string
 	// Env holds extra KEY=VALUE entries layered onto the shim's environment.
 	Env []string
 	// Rows and Cols are the initial window size.
@@ -234,6 +237,21 @@ func Start(cfg Config) (*Session, error) {
 		cmd.Args = []string{loginArgv0(argv[0])}
 	}
 
+	// Through the slave, so the line enters the output log as the shell's own output would, ahead of it.
+	// The tty is in cooked mode until the shell changes it, so each newline arrives as CRLF.
+	//
+	// Written before the pump reads the master, so it has to fit in the pty's buffer or the write blocks
+	// and the shim never starts. Cut to maxNoticeBytes, well under the smallest buffer either platform has.
+	if notice := cfg.Notice; notice != "" {
+		if len(notice) > maxNoticeBytes {
+			notice = notice[:maxNoticeBytes]
+		}
+		if _, err := tty.WriteString(notice + "\n"); err != nil {
+			ptmx.Close()
+			return nil, fmt.Errorf("writing the notice: %w", err)
+		}
+	}
+
 	if err := cmd.Start(); err != nil {
 		ptmx.Close()
 		return nil, fmt.Errorf("starting %s: %w", argv[0], err)
@@ -247,6 +265,9 @@ func Start(cfg Config) (*Session, error) {
 
 	return s, nil
 }
+
+// maxNoticeBytes bounds Config.Notice. See Start.
+const maxNoticeBytes = 512
 
 // commandFor resolves what to execute: an explicit command, or the user's shell.
 func commandFor(command []string) ([]string, error) {

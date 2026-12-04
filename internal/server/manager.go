@@ -1027,6 +1027,9 @@ type OpenOptions struct {
 	// name is Ref once it is known to be a name rather than an ID reference, so it can be bound to the
 	// new session and matched against the persistence patterns. Empty for a session with no name.
 	name string
+	// notices are lines a new session's shim writes to its terminal before the command starts, so they sit
+	// above the first prompt in every client and in the saved log. See startDir.
+	notices []string
 	// ClientEnv holds terminal-related variables from the attaching client, recorded so a shell
 	// in the session can refresh them later.
 	ClientEnv map[string]string
@@ -1394,6 +1397,16 @@ func (m *Manager) create(ctx context.Context, opts OpenOptions) (*Session, error
 	if opts.InShell && len(opts.Command) > 0 {
 		typed = &typedCommand{argv: opts.Command, run: true, granted: true}
 		opts.Command = nil
+	}
+
+	dir, notice, err := startDir(opts.Dir, m.home, runsCommand(opts.Command, typed))
+	if err != nil {
+		return nil, err
+	}
+	opts.Dir = dir
+	if notice != "" {
+		m.log.Info("session directory does not exist", "session", opts.id, "notice", notice)
+		opts.notices = append(opts.notices, notice)
 	}
 
 	socket := m.dirs.ShimSocket(opts.id)
@@ -1769,11 +1782,61 @@ func (m *Manager) shimArgs(opts OpenOptions, logPath string) []string {
 	if dir := cmp.Or(opts.Dir, m.home); dir != "" {
 		args = append(args, "--dir", dir)
 	}
+	// Absent means nothing to say, which is what an older server meant by leaving it out.
+	if len(opts.notices) > 0 {
+		args = append(args, "--notice", strings.Join(opts.notices, "\n"))
+	}
 	if len(opts.Command) > 0 {
 		args = append(args, "--")
 		args = append(args, opts.Command...)
 	}
 	return args
+}
+
+// DirMissingError refuses a command whose working directory does not exist.
+type DirMissingError struct {
+	Dir string
+}
+
+func (e *DirMissingError) Error() string {
+	return fmt.Sprintf("directory %s does not exist, so the command was not run", e.Dir)
+}
+
+// runsCommand reports whether a new session runs something other than a shell or the hold that stands in for
+// one: a command in place of the shell, or one typed into it.
+func runsCommand(command []string, typed *typedCommand) bool {
+	if typed != nil {
+		return true
+	}
+	return len(command) > 0 && !slices.Equal(command, []string{holdCommand})
+}
+
+// startDir decides where a new session starts when dir, the directory it asked for, may not exist: dir when
+// it does, home with a line saying so when only a shell is starting, and a refusal when a command is.
+//
+// A missing directory failed the shim's chdir before it bound its socket, so every such Open waited the full
+// ten-second readiness timeout and then reported only that the shim did not become ready. Reached when a
+// remote host is recreated: kspaces passes the project's directory on that host, which is gone until the
+// repository is cloned again, so a window started again there never got a shell.
+//
+// A shell is moved rather than refused, since a prompt somewhere else is still a usable window and the
+// line above it says where it is. A command is refused, since `make` or `rm -rf build` run from the home
+// directory does something nobody asked for.
+func startDir(dir, home string, command bool) (string, string, error) {
+	if dir == "" {
+		return dir, "", nil
+	}
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		return dir, "", nil
+	}
+	if command {
+		return "", "", &DirMissingError{Dir: dir}
+	}
+	fallback := home
+	if fi, err := os.Stat(home); home == "" || err != nil || !fi.IsDir() {
+		fallback = "/"
+	}
+	return fallback, fmt.Sprintf("cm: %s does not exist; starting in %s", dir, fallback), nil
 }
 
 // spawnShim re-execs this binary as a shim and waits for its socket.

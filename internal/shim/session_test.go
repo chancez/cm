@@ -439,3 +439,22 @@ func TestNoteReadKeepsTheNewestSamples(t *testing.T) {
 		t.Errorf("oldest retained sample is seq %d, want 10: the wrong end was dropped", first)
 	}
 }
+
+// A notice is written ahead of everything the command prints, as its own line.
+func TestSessionWritesTheNoticeBeforeTheCommand(t *testing.T) {
+	s, err := Start(Config{
+		Session: "test",
+		Command: []string{"/bin/sh", "-c", "echo FROM-SHELL"},
+		Notice:  "cm: one\ncm: two",
+		Rows:    24, Cols: 80,
+	})
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	r := s.Log().Subscribe(0)
+	defer r.Close()
+
+	if got, want := readUntil(t, r, "FROM-SHELL\r\n"), "cm: one\r\ncm: two\r\nFROM-SHELL\r\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}

@@ -26,6 +26,7 @@ func newShimCommand(g *globals) *cobra.Command {
 		session         string
 		sessionRef      string
 		dir             string
+		notice          string
 		rows, cols      uint16
 		xpixel, ypixel  uint16
 		logBytes        int
@@ -60,6 +61,7 @@ func newShimCommand(g *globals) *cobra.Command {
 				SessionRef:  sessionRef,
 				Command:     args,
 				Dir:         dir,
+				Notice:      notice,
 				Rows:        rows,
 				Cols:        cols,
 				XPixel:      xpixel,
@@ -82,6 +84,7 @@ func newShimCommand(g *globals) *cobra.Command {
 	f.StringVar(&sessionRef, "session-ref", "",
 		"reference to export as CM_SESSION (defaults to --session unchanged)")
 	f.StringVar(&dir, "dir", "", "working directory for the shell")
+	f.StringVar(&notice, "notice", "", "text written to the terminal before the command starts")
 	f.Uint16Var(&rows, "rows", 24, "initial window rows")
 	f.Uint16Var(&cols, "cols", 80, "initial window columns")
 	// Zero rather than a guessed default: pixels depend on the font the client renders with, so there is
