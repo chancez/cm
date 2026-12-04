@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -187,5 +188,55 @@ func TestLogIfUnreachableReportsEachTransitionOnce(t *testing.T) {
 	mgr.LogIfUnreachable()
 	if n := strings.Count(buf.String(), "this server is unreachable"); n != 2 {
 		t.Errorf("logged %d times after a second transition, want 2", n)
+	}
+}
+
+// A server whose socket was replaced leaves the replacement's when it stops.
+//
+// Deleting the runtime directory strands a server, and the next command starts another on the same path.
+// Closing the stranded one's listener unlinked whatever was at the path by then, so stopping it made the
+// second server unreachable and the next command started a third.
+func TestStoppingAReplacedServerLeavesTheNewSocket(t *testing.T) {
+	_, _, dirs := newTestManager(t, nil)
+	socket := dirs.ServerSocket()
+	stranded, strandedIno, err := Listen(socket)
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	if err := os.Remove(socket); err != nil {
+		t.Fatal(err)
+	}
+	l, ino, err := Listen(socket)
+	if err != nil {
+		t.Fatalf("Listen() for the second server error = %v", err)
+	}
+	defer l.Close()
+
+	stranded.Close()
+	if err := RemoveSocketIfOurs(socket, strandedIno); err != nil {
+		t.Fatalf("RemoveSocketIfOurs() error = %v", err)
+	}
+	got, err := socketInode(socket)
+	if err != nil {
+		t.Fatalf("the second server's socket after the stranded one stopped: %v", err)
+	}
+	if got != ino {
+		t.Errorf("socket inode = %d, want the second server's %d", got, ino)
+	}
+}
+
+// A server removes its own socket when it stops, so the next command does not dial a path nothing serves.
+func TestRemoveSocketIfOursRemovesItsOwn(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "s.sock")
+	l, ino, err := Listen(socket)
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	l.Close()
+	if err := RemoveSocketIfOurs(socket, ino); err != nil {
+		t.Fatalf("RemoveSocketIfOurs() error = %v", err)
+	}
+	if _, err := os.Stat(socket); !os.IsNotExist(err) {
+		t.Errorf("socket after its server stopped: %v, want it removed", err)
 	}
 }

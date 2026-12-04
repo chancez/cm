@@ -527,6 +527,10 @@ func runServer(ctx context.Context, dirs paths.Dirs, cfg *config.Config, foregro
 	// RPC and neither has to remember to do it. A process that is killed outright writes nothing, which is
 	// exactly right: nobody asked it to stop.
 	serveErr := server.Serve(ctx, l, server.NewService(mgr))
+	// Closing leaves the path, so a server whose socket was replaced cannot delete the replacement's.
+	if err := server.RemoveSocketIfOurs(dirs.ServerSocket(), socketInode); err != nil {
+		logger.Warn("removing the server socket failed", "error", err)
+	}
 	if serveErr == nil {
 		if err := os.WriteFile(dirs.ServerStopped(), nil, 0o600); err != nil {
 			// Advisory, so a failure here costs a client starting a server that was meant to stay stopped,

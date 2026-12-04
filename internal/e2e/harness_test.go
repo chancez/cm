@@ -752,6 +752,19 @@ func processAlive(pid int) error {
 	return p.Signal(syscall.Signal(0))
 }
 
+// processExited reports whether pid has exited, counting a zombie as exited.
+//
+// A server is detached, so once it exits it is reaped by init, and the signal 0 processAlive sends fails.
+// The Linux image has no init: pid 1 is go test, which reaps nothing, so a server that exited there stays a
+// zombie and answers signal 0 for good.
+func processExited(pid int) bool {
+	if processAlive(pid) != nil {
+		return true
+	}
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	return err != nil || strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+}
+
 // killStrandedServers stops any cm process still running against this environment's directories.
 //
 // Needed because a stranded server cannot be reached by name, so the ordinary teardown, which asks politely

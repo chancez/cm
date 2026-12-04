@@ -38,10 +38,15 @@ func Listen(socketPath string) (net.Listener, uint64, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("listening on %s: %w", socketPath, err)
 	}
+	// The caller removes the path at exit, and only while it is still this server's: see RemoveSocketIfOurs.
+	// Closing unlinked whatever was there, so a stranded server that was stopped deleted the socket of the
+	// server that replaced it, which ran on unreachable while the next command started a third.
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
 	// The socket grants control of every session, so restrict it to the owner rather than
 	// inheriting the process umask.
 	if err := os.Chmod(socketPath, 0o600); err != nil {
 		l.Close()
+		os.Remove(socketPath)
 		return nil, 0, fmt.Errorf("restricting %s: %w", socketPath, err)
 	}
 	ino, err := socketInode(socketPath)
@@ -51,6 +56,19 @@ func Listen(socketPath string) (net.Listener, uint64, error) {
 		return l, 0, nil
 	}
 	return l, ino, nil
+}
+
+// RemoveSocketIfOurs removes the socket at path when it is still the one with inode ino, as Listen reported
+// it. A socket that has since been replaced belongs to another server and is left alone.
+func RemoveSocketIfOurs(path string, ino uint64) error {
+	if ino == 0 {
+		return nil
+	}
+	got, err := socketInode(path)
+	if err != nil || got != ino {
+		return nil
+	}
+	return os.Remove(path)
 }
 
 // Serve runs the server until ctx is cancelled.

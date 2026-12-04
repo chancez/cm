@@ -3,6 +3,7 @@ package e2e
 import (
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ func TestAStrandedServerReportsItselfThroughTheLog(t *testing.T) {
 		return ok && s.State == "running"
 	})
 	before, _ := e.session("stranded")
+	stranded := e.cmStatus().PID
 
 	// Delete the runtime directory under the running server, which is what happened. Only the runtime
 	// directory: the state directory holds the log and the database, and its survival is what makes the
@@ -83,6 +85,20 @@ func TestAStrandedServerReportsItselfThroughTheLog(t *testing.T) {
 	if err := processAlive(before.ShellPID); err != nil {
 		t.Errorf("the stranded shell (pid %d) is not alive: %v; this test is not reproducing the leak",
 			before.ShellPID, err)
+	}
+
+	// Stopping the stranded server leaves the second one reachable. It cannot be reached by name, so it is
+	// signalled. Its socket was deleted with the directory, and closing it used to unlink whatever was at the
+	// path by then, which was the second server's: that one ran on unreachable and the next command started
+	// a third.
+	if err := syscall.Kill(int(stranded), syscall.SIGTERM); err != nil {
+		t.Fatalf("signalling the stranded server: %v", err)
+	}
+	e.waitFor("the stranded server to exit", 15*time.Second, func() bool {
+		return processExited(int(stranded))
+	})
+	if !e.serverIsRunning() {
+		t.Error("the second server is unreachable after the stranded one stopped")
 	}
 
 	// Cleanup: the stranded server cannot be reached by name, so the harness's own teardown cannot stop it.
