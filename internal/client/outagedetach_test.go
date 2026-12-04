@@ -386,3 +386,58 @@ func TestAReconnectNamesTheSameClient(t *testing.T) {
 		t.Errorf("client_instance on each Open = %q, want one non-empty value on both", got)
 	}
 }
+
+// A connected client sends the heartbeat its Open promises, while doing nothing else.
+func TestAnIdleClientSendsHeartbeats(t *testing.T) {
+	dir, err := os.MkdirTemp("", "cmc")
+	if err != nil {
+		t.Fatalf("MkdirTemp() error = %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
+
+	beats := make(chan struct{}, 16)
+	var svc stubService
+	svc.handle = func(_ int, srv serverv1.Server_AttachServer) error {
+		if err := sendOpened(srv, "t", 0); err != nil {
+			return err
+		}
+		for {
+			req, err := srv.Recv()
+			if err != nil {
+				return err
+			}
+			if req.GetHeartbeat() != nil {
+				beats <- struct{}{}
+			}
+		}
+	}
+	serveStubOn(t, socket, &svc)
+
+	tty, _, opts := outageAttachOpts(t, socket)
+	opts.heartbeat = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Attach(ctx, tty, opts)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	for range 3 {
+		select {
+		case <-beats:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no heartbeat arrived from an idle client")
+		}
+	}
+	svc.mu.Lock()
+	got := svc.opens[0].GetHeartbeatMs()
+	svc.mu.Unlock()
+	if got != 20 {
+		t.Errorf("Open.heartbeat_ms = %d, want 20", got)
+	}
+}

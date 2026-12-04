@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -21,6 +22,10 @@ import (
 )
 
 const (
+	// heartbeatInterval is how often a connected client tells the server it is still there, so a server
+	// whose stream to it outlived the client can drop it. See serverv1.Open.heartbeat_ms: the server
+	// allows several missed, so this is a quarter of how long a vanished client keeps its attachment.
+	heartbeatInterval = 15 * time.Second
 	// reconnectInterval is how often to retry while the server is away, for as long as the outage
 	// looks like an ordinary restart.
 	reconnectInterval = 100 * time.Millisecond
@@ -386,6 +391,9 @@ type Options struct {
 	// serverv1.Open.client_instance. Per Attach rather than per process, since two Attach calls are two
 	// clients; empty for a test calling runSession directly, which then drops nothing.
 	instance string
+
+	// heartbeat replaces heartbeatInterval, for a test. Zero means heartbeatInterval.
+	heartbeat time.Duration
 }
 
 // outstandingQueries returns questions to re-offer, consuming them.
@@ -1065,6 +1073,8 @@ func runSession(
 	open.YPixel = uint32(ypixel)
 	open.ResumeFromSeq = *resumeFrom
 	open.ClientInstance = opts.instance
+	heartbeat := cmp.Or(opts.heartbeat, heartbeatInterval)
+	open.HeartbeatMs = uint32(heartbeat / time.Millisecond)
 	if err := stream.Send(&serverv1.AttachRequest{
 		Event: &serverv1.AttachRequest_Open{Open: open},
 	}); err != nil {
@@ -1107,6 +1117,26 @@ func runSession(
 	}
 	seq := opened.NextSeq
 	*resumeFrom = &seq
+
+	// On its own goroutine, so a loop held inline by the picker or the pager, or blocked writing to a slow
+	// terminal, is not mistaken for a client that has gone. Stops when this connection ends; a send failing
+	// means the stream has, which the loop below learns for itself.
+	go func() {
+		ticker := time.NewTicker(heartbeat)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-streamCtx.Done():
+				return
+			case <-ticker.C:
+				if err := stream.Send(&serverv1.AttachRequest{
+					Event: &serverv1.AttachRequest_Heartbeat{Heartbeat: &serverv1.Heartbeat{}},
+				}); err != nil {
+					return
+				}
+			}
+		}
+	}()
 
 	// Flush anything typed while the server was away.
 	if len(*pending) > 0 && !opts.ReadOnly {

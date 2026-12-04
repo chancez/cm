@@ -162,7 +162,10 @@ func ifRunningFrom(v serverv1.IfRunning) IfRunning {
 // The first message must be an Open. After that, input, resize, and detach arrive on the
 // same stream so their order relative to keystrokes is preserved: a resize that overtook
 // pending input would repaint at the wrong size.
-func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) error {
+func (s *Service) Attach(ctx context.Context, stream serverv1.Server_AttachServer) error {
+	// Everything below reads through this, so a heartbeat timeout measures every message the client sends.
+	heard := newHeardStream(stream)
+	var srv serverv1.Server_AttachServer = heard
 	first, err := srv.Recv()
 	if err != nil {
 		return err
@@ -340,6 +343,19 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 		"session", sess.id, "created", created, "resuming", open.ResumeFromSeq != nil,
 		"read_only", open.ReadOnly,
 		"inside", open.InsideSession, "restore_bytes", len(att.restore))
+	// A client that declared a heartbeat and goes quiet is dropped from outside this loop, which may be the
+	// thing that is stuck. See watchHeartbeat.
+	if every := time.Duration(open.HeartbeatMs) * time.Millisecond; every > 0 {
+		stopWatch := make(chan struct{})
+		defer close(stopWatch)
+		go watchHeartbeat(heard.lastHeard, every, stopWatch, func() {
+			s.mgr.log.Info("dropped an attachment whose client stopped answering",
+				"session", sess.id, "client_pid", open.ClientPid,
+				"silent", time.Since(heard.lastHeard()).Round(time.Second))
+			sess.dropAttachment(att)
+		})
+	}
+
 	reader := att.reader
 	// Set when this client asked to go, which is the difference between leaving and being cut off. A
 	// deliberate detach forfeits this client's place in the attach order; a dropped stream does not, because
@@ -655,8 +671,9 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 
 		case <-att.evict:
 			if att.released.Load() {
-				// Dropped because this client came back on another stream. Nothing is sent: whatever is at
-				// the far end of this one is not the client, and a send could wait as long as TCP does.
+				// Dropped because this client came back on another stream or stopped answering. Nothing is
+				// sent: whatever is at the far end of this one is not listening, and a send could wait as
+				// long as TCP does.
 				return nil
 			}
 			// `cm detach` asked this client to let go, or `cm clients upgrade` asked it to come back on a

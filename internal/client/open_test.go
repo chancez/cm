@@ -96,6 +96,7 @@ func TestOptionsOpenSetsEveryWireField(t *testing.T) {
 		"XPixel":         "from the terminal, alongside Rows and Cols",
 		"YPixel":         "from the terminal, alongside Rows and Cols",
 		"ResumeFromSeq":  "only a reconnecting client knows where it left off",
+		"HeartbeatMs":    "set by runSession, which is what sends the heartbeats it promises",
 		"ClientInstance": "set by runSession, so only the attach loop's own Opens carry it: the overlay creating a session must not drop the attachment it runs in",
 		// Set per call site rather than from Options: `cm run` always captures so its output outlives
 		// the command, while an interactive attach never should.

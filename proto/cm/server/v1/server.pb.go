@@ -1565,6 +1565,7 @@ type AttachRequest struct {
 	//	*AttachRequest_Resize
 	//	*AttachRequest_Detach
 	//	*AttachRequest_TerminalGraphics
+	//	*AttachRequest_Heartbeat
 	Event         isAttachRequest_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1652,6 +1653,15 @@ func (x *AttachRequest) GetTerminalGraphics() *TerminalGraphics {
 	return nil
 }
 
+func (x *AttachRequest) GetHeartbeat() *Heartbeat {
+	if x != nil {
+		if x, ok := x.Event.(*AttachRequest_Heartbeat); ok {
+			return x.Heartbeat
+		}
+	}
+	return nil
+}
+
 type isAttachRequest_Event interface {
 	isAttachRequest_Event()
 }
@@ -1676,6 +1686,10 @@ type AttachRequest_TerminalGraphics struct {
 	TerminalGraphics *TerminalGraphics `protobuf:"bytes,5,opt,name=terminal_graphics,json=terminalGraphics,proto3,oneof"`
 }
 
+type AttachRequest_Heartbeat struct {
+	Heartbeat *Heartbeat `protobuf:"bytes,6,opt,name=heartbeat,proto3,oneof"`
+}
+
 func (*AttachRequest_Open) isAttachRequest_Event() {}
 
 func (*AttachRequest_Input) isAttachRequest_Event() {}
@@ -1685,6 +1699,46 @@ func (*AttachRequest_Resize) isAttachRequest_Event() {}
 func (*AttachRequest_Detach) isAttachRequest_Event() {}
 
 func (*AttachRequest_TerminalGraphics) isAttachRequest_Event() {}
+
+func (*AttachRequest_Heartbeat) isAttachRequest_Event() {}
+
+// Heartbeat says the client is still there. Sent every Open.heartbeat_ms by a client that declared it,
+// whatever else it is sending. Carries nothing: arriving is the message. An older server ignores it.
+type Heartbeat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Heartbeat) Reset() {
+	*x = Heartbeat{}
+	mi := &file_cm_server_v1_server_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Heartbeat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Heartbeat) ProtoMessage() {}
+
+func (x *Heartbeat) ProtoReflect() protoreflect.Message {
+	mi := &file_cm_server_v1_server_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
+func (*Heartbeat) Descriptor() ([]byte, []int) {
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{16}
+}
 
 type Open struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1908,13 +1962,21 @@ type Open struct {
 	// the attachment with it, along with its forwarded sockets and any leadership it held. A pid would not
 	// do, being per machine, and clients of one server run on several.
 	ClientInstance string `protobuf:"bytes,35,opt,name=client_instance,json=clientInstance,proto3" json:"client_instance,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// How often this client promises a Heartbeat on the stream, in milliseconds. Zero from an older client,
+	// which the server then never times out.
+	//
+	// The server drops an attachment it has heard nothing from for several of these, which is the only way
+	// it learns of a client that died and is not coming back: client_instance needs the client to return,
+	// and a dead link's stream can stay open for hours, held by an sshd that was never told. Milliseconds
+	// rather than seconds so a test can run the timeout in a fraction of a second.
+	HeartbeatMs   uint32 `protobuf:"varint,36,opt,name=heartbeat_ms,json=heartbeatMs,proto3" json:"heartbeat_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Open) Reset() {
 	*x = Open{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[16]
+	mi := &file_cm_server_v1_server_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1926,7 +1988,7 @@ func (x *Open) String() string {
 func (*Open) ProtoMessage() {}
 
 func (x *Open) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[16]
+	mi := &file_cm_server_v1_server_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1939,7 +2001,7 @@ func (x *Open) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Open.ProtoReflect.Descriptor instead.
 func (*Open) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{16}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Open) GetSession() string {
@@ -2173,6 +2235,13 @@ func (x *Open) GetClientInstance() string {
 	return ""
 }
 
+func (x *Open) GetHeartbeatMs() uint32 {
+	if x != nil {
+		return x.HeartbeatMs
+	}
+	return 0
+}
+
 // TerminalGraphics reports what this client's terminal answered about drawing images, after Open.
 //
 // Open carries the same fact, and this exists because the answer can arrive later than Open. A terminal is
@@ -2195,7 +2264,7 @@ type TerminalGraphics struct {
 
 func (x *TerminalGraphics) Reset() {
 	*x = TerminalGraphics{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[17]
+	mi := &file_cm_server_v1_server_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2207,7 +2276,7 @@ func (x *TerminalGraphics) String() string {
 func (*TerminalGraphics) ProtoMessage() {}
 
 func (x *TerminalGraphics) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[17]
+	mi := &file_cm_server_v1_server_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2220,7 +2289,7 @@ func (x *TerminalGraphics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalGraphics.ProtoReflect.Descriptor instead.
 func (*TerminalGraphics) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{17}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TerminalGraphics) GetDrawsImages() bool {
@@ -2251,7 +2320,7 @@ type Images struct {
 
 func (x *Images) Reset() {
 	*x = Images{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[18]
+	mi := &file_cm_server_v1_server_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2263,7 +2332,7 @@ func (x *Images) String() string {
 func (*Images) ProtoMessage() {}
 
 func (x *Images) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[18]
+	mi := &file_cm_server_v1_server_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2276,7 +2345,7 @@ func (x *Images) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Images.ProtoReflect.Descriptor instead.
 func (*Images) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{18}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Images) GetData() []byte {
@@ -2331,7 +2400,7 @@ type AttachedClient struct {
 
 func (x *AttachedClient) Reset() {
 	*x = AttachedClient{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[19]
+	mi := &file_cm_server_v1_server_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2343,7 +2412,7 @@ func (x *AttachedClient) String() string {
 func (*AttachedClient) ProtoMessage() {}
 
 func (x *AttachedClient) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[19]
+	mi := &file_cm_server_v1_server_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2356,7 +2425,7 @@ func (x *AttachedClient) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachedClient.ProtoReflect.Descriptor instead.
 func (*AttachedClient) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{19}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AttachedClient) GetPid() int32 {
@@ -2417,7 +2486,7 @@ type Input struct {
 
 func (x *Input) Reset() {
 	*x = Input{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[20]
+	mi := &file_cm_server_v1_server_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2429,7 +2498,7 @@ func (x *Input) String() string {
 func (*Input) ProtoMessage() {}
 
 func (x *Input) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[20]
+	mi := &file_cm_server_v1_server_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2442,7 +2511,7 @@ func (x *Input) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Input.ProtoReflect.Descriptor instead.
 func (*Input) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{20}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Input) GetData() []byte {
@@ -2464,7 +2533,7 @@ type Resize struct {
 
 func (x *Resize) Reset() {
 	*x = Resize{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[21]
+	mi := &file_cm_server_v1_server_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2476,7 +2545,7 @@ func (x *Resize) String() string {
 func (*Resize) ProtoMessage() {}
 
 func (x *Resize) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[21]
+	mi := &file_cm_server_v1_server_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2489,7 +2558,7 @@ func (x *Resize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resize.ProtoReflect.Descriptor instead.
 func (*Resize) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{21}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Resize) GetRows() uint32 {
@@ -2541,7 +2610,7 @@ type Detach struct {
 
 func (x *Detach) Reset() {
 	*x = Detach{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[22]
+	mi := &file_cm_server_v1_server_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2553,7 +2622,7 @@ func (x *Detach) String() string {
 func (*Detach) ProtoMessage() {}
 
 func (x *Detach) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[22]
+	mi := &file_cm_server_v1_server_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2566,7 +2635,7 @@ func (x *Detach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Detach.ProtoReflect.Descriptor instead.
 func (*Detach) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{22}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Detach) GetNoAck() bool {
@@ -2596,7 +2665,7 @@ type AttachResponse struct {
 
 func (x *AttachResponse) Reset() {
 	*x = AttachResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[23]
+	mi := &file_cm_server_v1_server_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2608,7 +2677,7 @@ func (x *AttachResponse) String() string {
 func (*AttachResponse) ProtoMessage() {}
 
 func (x *AttachResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[23]
+	mi := &file_cm_server_v1_server_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2621,7 +2690,7 @@ func (x *AttachResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachResponse.ProtoReflect.Descriptor instead.
 func (*AttachResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{23}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AttachResponse) GetEvent() isAttachResponse_Event {
@@ -2804,7 +2873,7 @@ type Hosting struct {
 
 func (x *Hosting) Reset() {
 	*x = Hosting{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[24]
+	mi := &file_cm_server_v1_server_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2816,7 +2885,7 @@ func (x *Hosting) String() string {
 func (*Hosting) ProtoMessage() {}
 
 func (x *Hosting) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[24]
+	mi := &file_cm_server_v1_server_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2829,7 +2898,7 @@ func (x *Hosting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hosting.ProtoReflect.Descriptor instead.
 func (*Hosting) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{24}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Hosting) GetNested() bool {
@@ -2878,7 +2947,7 @@ type Query struct {
 
 func (x *Query) Reset() {
 	*x = Query{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[25]
+	mi := &file_cm_server_v1_server_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2890,7 +2959,7 @@ func (x *Query) String() string {
 func (*Query) ProtoMessage() {}
 
 func (x *Query) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[25]
+	mi := &file_cm_server_v1_server_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2903,7 +2972,7 @@ func (x *Query) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Query.ProtoReflect.Descriptor instead.
 func (*Query) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{25}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Query) GetData() []byte {
@@ -2960,7 +3029,7 @@ type Detached struct {
 
 func (x *Detached) Reset() {
 	*x = Detached{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[26]
+	mi := &file_cm_server_v1_server_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2972,7 +3041,7 @@ func (x *Detached) String() string {
 func (*Detached) ProtoMessage() {}
 
 func (x *Detached) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[26]
+	mi := &file_cm_server_v1_server_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2985,7 +3054,7 @@ func (x *Detached) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Detached.ProtoReflect.Descriptor instead.
 func (*Detached) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{26}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Detached) GetUpgrade() bool {
@@ -3035,7 +3104,7 @@ type Metadata struct {
 
 func (x *Metadata) Reset() {
 	*x = Metadata{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[27]
+	mi := &file_cm_server_v1_server_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3047,7 +3116,7 @@ func (x *Metadata) String() string {
 func (*Metadata) ProtoMessage() {}
 
 func (x *Metadata) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[27]
+	mi := &file_cm_server_v1_server_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3060,7 +3129,7 @@ func (x *Metadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Metadata.ProtoReflect.Descriptor instead.
 func (*Metadata) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{27}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Metadata) GetTitle() string {
@@ -3154,7 +3223,7 @@ type Opened struct {
 
 func (x *Opened) Reset() {
 	*x = Opened{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[28]
+	mi := &file_cm_server_v1_server_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3166,7 +3235,7 @@ func (x *Opened) String() string {
 func (*Opened) ProtoMessage() {}
 
 func (x *Opened) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[28]
+	mi := &file_cm_server_v1_server_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3179,7 +3248,7 @@ func (x *Opened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Opened.ProtoReflect.Descriptor instead.
 func (*Opened) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{28}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Opened) GetSession() string {
@@ -3241,7 +3310,7 @@ type Output struct {
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[29]
+	mi := &file_cm_server_v1_server_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3253,7 +3322,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[29]
+	mi := &file_cm_server_v1_server_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3266,7 +3335,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{29}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Output) GetSeq() uint64 {
@@ -3312,7 +3381,7 @@ type Exited struct {
 
 func (x *Exited) Reset() {
 	*x = Exited{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[30]
+	mi := &file_cm_server_v1_server_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3324,7 +3393,7 @@ func (x *Exited) String() string {
 func (*Exited) ProtoMessage() {}
 
 func (x *Exited) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[30]
+	mi := &file_cm_server_v1_server_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3337,7 +3406,7 @@ func (x *Exited) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Exited.ProtoReflect.Descriptor instead.
 func (*Exited) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{30}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Exited) GetExitCode() int32 {
@@ -3373,7 +3442,7 @@ type SignalRequest struct {
 
 func (x *SignalRequest) Reset() {
 	*x = SignalRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[31]
+	mi := &file_cm_server_v1_server_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3385,7 +3454,7 @@ func (x *SignalRequest) String() string {
 func (*SignalRequest) ProtoMessage() {}
 
 func (x *SignalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[31]
+	mi := &file_cm_server_v1_server_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3398,7 +3467,7 @@ func (x *SignalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalRequest.ProtoReflect.Descriptor instead.
 func (*SignalRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{31}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *SignalRequest) GetSession() string {
@@ -3430,7 +3499,7 @@ type SignalResponse struct {
 
 func (x *SignalResponse) Reset() {
 	*x = SignalResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[32]
+	mi := &file_cm_server_v1_server_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3442,7 +3511,7 @@ func (x *SignalResponse) String() string {
 func (*SignalResponse) ProtoMessage() {}
 
 func (x *SignalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[32]
+	mi := &file_cm_server_v1_server_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3455,7 +3524,7 @@ func (x *SignalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalResponse.ProtoReflect.Descriptor instead.
 func (*SignalResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{32}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{33}
 }
 
 type TagRequest struct {
@@ -3477,7 +3546,7 @@ type TagRequest struct {
 
 func (x *TagRequest) Reset() {
 	*x = TagRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[33]
+	mi := &file_cm_server_v1_server_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3489,7 +3558,7 @@ func (x *TagRequest) String() string {
 func (*TagRequest) ProtoMessage() {}
 
 func (x *TagRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[33]
+	mi := &file_cm_server_v1_server_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3502,7 +3571,7 @@ func (x *TagRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TagRequest.ProtoReflect.Descriptor instead.
 func (*TagRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{33}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *TagRequest) GetSession() string {
@@ -3543,7 +3612,7 @@ type TagResponse struct {
 
 func (x *TagResponse) Reset() {
 	*x = TagResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[34]
+	mi := &file_cm_server_v1_server_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3555,7 +3624,7 @@ func (x *TagResponse) String() string {
 func (*TagResponse) ProtoMessage() {}
 
 func (x *TagResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[34]
+	mi := &file_cm_server_v1_server_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3568,7 +3637,7 @@ func (x *TagResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TagResponse.ProtoReflect.Descriptor instead.
 func (*TagResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{34}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *TagResponse) GetTags() map[string]string {
@@ -3586,7 +3655,7 @@ type SpacesRequest struct {
 
 func (x *SpacesRequest) Reset() {
 	*x = SpacesRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[35]
+	mi := &file_cm_server_v1_server_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3598,7 +3667,7 @@ func (x *SpacesRequest) String() string {
 func (*SpacesRequest) ProtoMessage() {}
 
 func (x *SpacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[35]
+	mi := &file_cm_server_v1_server_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3611,7 +3680,7 @@ func (x *SpacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpacesRequest.ProtoReflect.Descriptor instead.
 func (*SpacesRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{35}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{36}
 }
 
 type SpacesResponse struct {
@@ -3623,7 +3692,7 @@ type SpacesResponse struct {
 
 func (x *SpacesResponse) Reset() {
 	*x = SpacesResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[36]
+	mi := &file_cm_server_v1_server_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3635,7 +3704,7 @@ func (x *SpacesResponse) String() string {
 func (*SpacesResponse) ProtoMessage() {}
 
 func (x *SpacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[36]
+	mi := &file_cm_server_v1_server_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3648,7 +3717,7 @@ func (x *SpacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpacesResponse.ProtoReflect.Descriptor instead.
 func (*SpacesResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{36}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SpacesResponse) GetSpaces() []*Space {
@@ -3673,7 +3742,7 @@ type Space struct {
 
 func (x *Space) Reset() {
 	*x = Space{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[37]
+	mi := &file_cm_server_v1_server_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3685,7 +3754,7 @@ func (x *Space) String() string {
 func (*Space) ProtoMessage() {}
 
 func (x *Space) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[37]
+	mi := &file_cm_server_v1_server_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3698,7 +3767,7 @@ func (x *Space) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Space.ProtoReflect.Descriptor instead.
 func (*Space) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{37}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Space) GetName() string {
@@ -3738,7 +3807,7 @@ type CreateSpaceRequest struct {
 
 func (x *CreateSpaceRequest) Reset() {
 	*x = CreateSpaceRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[38]
+	mi := &file_cm_server_v1_server_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3750,7 +3819,7 @@ func (x *CreateSpaceRequest) String() string {
 func (*CreateSpaceRequest) ProtoMessage() {}
 
 func (x *CreateSpaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[38]
+	mi := &file_cm_server_v1_server_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3763,7 +3832,7 @@ func (x *CreateSpaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSpaceRequest.ProtoReflect.Descriptor instead.
 func (*CreateSpaceRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{38}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CreateSpaceRequest) GetName() string {
@@ -3782,7 +3851,7 @@ type CreateSpaceResponse struct {
 
 func (x *CreateSpaceResponse) Reset() {
 	*x = CreateSpaceResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[39]
+	mi := &file_cm_server_v1_server_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3794,7 +3863,7 @@ func (x *CreateSpaceResponse) String() string {
 func (*CreateSpaceResponse) ProtoMessage() {}
 
 func (x *CreateSpaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[39]
+	mi := &file_cm_server_v1_server_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3807,7 +3876,7 @@ func (x *CreateSpaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSpaceResponse.ProtoReflect.Descriptor instead.
 func (*CreateSpaceResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{39}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{40}
 }
 
 type RemoveSpaceRequest struct {
@@ -3824,7 +3893,7 @@ type RemoveSpaceRequest struct {
 
 func (x *RemoveSpaceRequest) Reset() {
 	*x = RemoveSpaceRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[40]
+	mi := &file_cm_server_v1_server_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3836,7 +3905,7 @@ func (x *RemoveSpaceRequest) String() string {
 func (*RemoveSpaceRequest) ProtoMessage() {}
 
 func (x *RemoveSpaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[40]
+	mi := &file_cm_server_v1_server_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3849,7 +3918,7 @@ func (x *RemoveSpaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveSpaceRequest.ProtoReflect.Descriptor instead.
 func (*RemoveSpaceRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{40}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RemoveSpaceRequest) GetName() string {
@@ -3882,7 +3951,7 @@ type RemoveSpaceResponse struct {
 
 func (x *RemoveSpaceResponse) Reset() {
 	*x = RemoveSpaceResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[41]
+	mi := &file_cm_server_v1_server_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3894,7 +3963,7 @@ func (x *RemoveSpaceResponse) String() string {
 func (*RemoveSpaceResponse) ProtoMessage() {}
 
 func (x *RemoveSpaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[41]
+	mi := &file_cm_server_v1_server_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3907,7 +3976,7 @@ func (x *RemoveSpaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveSpaceResponse.ProtoReflect.Descriptor instead.
 func (*RemoveSpaceResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{41}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *RemoveSpaceResponse) GetEnded() []string {
@@ -3937,7 +4006,7 @@ type MoveRequest struct {
 
 func (x *MoveRequest) Reset() {
 	*x = MoveRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[42]
+	mi := &file_cm_server_v1_server_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3949,7 +4018,7 @@ func (x *MoveRequest) String() string {
 func (*MoveRequest) ProtoMessage() {}
 
 func (x *MoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[42]
+	mi := &file_cm_server_v1_server_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3962,7 +4031,7 @@ func (x *MoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveRequest.ProtoReflect.Descriptor instead.
 func (*MoveRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{42}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *MoveRequest) GetSessions() []string {
@@ -3992,7 +4061,7 @@ type MoveResponse struct {
 
 func (x *MoveResponse) Reset() {
 	*x = MoveResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[43]
+	mi := &file_cm_server_v1_server_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4004,7 +4073,7 @@ func (x *MoveResponse) String() string {
 func (*MoveResponse) ProtoMessage() {}
 
 func (x *MoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[43]
+	mi := &file_cm_server_v1_server_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4017,7 +4086,7 @@ func (x *MoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveResponse.ProtoReflect.Descriptor instead.
 func (*MoveResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{43}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *MoveResponse) GetMoved() map[string]string {
@@ -4049,7 +4118,7 @@ type SpaceMetaEntry struct {
 
 func (x *SpaceMetaEntry) Reset() {
 	*x = SpaceMetaEntry{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[44]
+	mi := &file_cm_server_v1_server_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4061,7 +4130,7 @@ func (x *SpaceMetaEntry) String() string {
 func (*SpaceMetaEntry) ProtoMessage() {}
 
 func (x *SpaceMetaEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[44]
+	mi := &file_cm_server_v1_server_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4074,7 +4143,7 @@ func (x *SpaceMetaEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpaceMetaEntry.ProtoReflect.Descriptor instead.
 func (*SpaceMetaEntry) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{44}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SpaceMetaEntry) GetKey() string {
@@ -4123,7 +4192,7 @@ type ListSpaceMetaRequest struct {
 
 func (x *ListSpaceMetaRequest) Reset() {
 	*x = ListSpaceMetaRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[45]
+	mi := &file_cm_server_v1_server_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4135,7 +4204,7 @@ func (x *ListSpaceMetaRequest) String() string {
 func (*ListSpaceMetaRequest) ProtoMessage() {}
 
 func (x *ListSpaceMetaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[45]
+	mi := &file_cm_server_v1_server_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4148,7 +4217,7 @@ func (x *ListSpaceMetaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSpaceMetaRequest.ProtoReflect.Descriptor instead.
 func (*ListSpaceMetaRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{45}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ListSpaceMetaRequest) GetSpace() string {
@@ -4174,7 +4243,7 @@ type ListSpaceMetaResponse struct {
 
 func (x *ListSpaceMetaResponse) Reset() {
 	*x = ListSpaceMetaResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[46]
+	mi := &file_cm_server_v1_server_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4186,7 +4255,7 @@ func (x *ListSpaceMetaResponse) String() string {
 func (*ListSpaceMetaResponse) ProtoMessage() {}
 
 func (x *ListSpaceMetaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[46]
+	mi := &file_cm_server_v1_server_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4199,7 +4268,7 @@ func (x *ListSpaceMetaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSpaceMetaResponse.ProtoReflect.Descriptor instead.
 func (*ListSpaceMetaResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{46}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListSpaceMetaResponse) GetEntries() []*SpaceMetaEntry {
@@ -4219,7 +4288,7 @@ type GetSpaceMetaRequest struct {
 
 func (x *GetSpaceMetaRequest) Reset() {
 	*x = GetSpaceMetaRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[47]
+	mi := &file_cm_server_v1_server_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4231,7 +4300,7 @@ func (x *GetSpaceMetaRequest) String() string {
 func (*GetSpaceMetaRequest) ProtoMessage() {}
 
 func (x *GetSpaceMetaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[47]
+	mi := &file_cm_server_v1_server_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4244,7 +4313,7 @@ func (x *GetSpaceMetaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSpaceMetaRequest.ProtoReflect.Descriptor instead.
 func (*GetSpaceMetaRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{47}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *GetSpaceMetaRequest) GetSpace() string {
@@ -4273,7 +4342,7 @@ type GetSpaceMetaResponse struct {
 
 func (x *GetSpaceMetaResponse) Reset() {
 	*x = GetSpaceMetaResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[48]
+	mi := &file_cm_server_v1_server_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4285,7 +4354,7 @@ func (x *GetSpaceMetaResponse) String() string {
 func (*GetSpaceMetaResponse) ProtoMessage() {}
 
 func (x *GetSpaceMetaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[48]
+	mi := &file_cm_server_v1_server_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4298,7 +4367,7 @@ func (x *GetSpaceMetaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSpaceMetaResponse.ProtoReflect.Descriptor instead.
 func (*GetSpaceMetaResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{48}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *GetSpaceMetaResponse) GetFound() bool {
@@ -4329,7 +4398,7 @@ type SetSpaceMetaRequest struct {
 
 func (x *SetSpaceMetaRequest) Reset() {
 	*x = SetSpaceMetaRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[49]
+	mi := &file_cm_server_v1_server_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4341,7 +4410,7 @@ func (x *SetSpaceMetaRequest) String() string {
 func (*SetSpaceMetaRequest) ProtoMessage() {}
 
 func (x *SetSpaceMetaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[49]
+	mi := &file_cm_server_v1_server_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4354,7 +4423,7 @@ func (x *SetSpaceMetaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSpaceMetaRequest.ProtoReflect.Descriptor instead.
 func (*SetSpaceMetaRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{49}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *SetSpaceMetaRequest) GetSpace() string {
@@ -4398,7 +4467,7 @@ type SetSpaceMetaResponse struct {
 
 func (x *SetSpaceMetaResponse) Reset() {
 	*x = SetSpaceMetaResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[50]
+	mi := &file_cm_server_v1_server_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4410,7 +4479,7 @@ func (x *SetSpaceMetaResponse) String() string {
 func (*SetSpaceMetaResponse) ProtoMessage() {}
 
 func (x *SetSpaceMetaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[50]
+	mi := &file_cm_server_v1_server_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4423,7 +4492,7 @@ func (x *SetSpaceMetaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSpaceMetaResponse.ProtoReflect.Descriptor instead.
 func (*SetSpaceMetaResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{50}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SetSpaceMetaResponse) GetRevision() int64 {
@@ -4460,7 +4529,7 @@ type RemoveSpaceMetaRequest struct {
 
 func (x *RemoveSpaceMetaRequest) Reset() {
 	*x = RemoveSpaceMetaRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[51]
+	mi := &file_cm_server_v1_server_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4472,7 +4541,7 @@ func (x *RemoveSpaceMetaRequest) String() string {
 func (*RemoveSpaceMetaRequest) ProtoMessage() {}
 
 func (x *RemoveSpaceMetaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[51]
+	mi := &file_cm_server_v1_server_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4485,7 +4554,7 @@ func (x *RemoveSpaceMetaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveSpaceMetaRequest.ProtoReflect.Descriptor instead.
 func (*RemoveSpaceMetaRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{51}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RemoveSpaceMetaRequest) GetSpace() string {
@@ -4522,7 +4591,7 @@ type RemoveSpaceMetaResponse struct {
 
 func (x *RemoveSpaceMetaResponse) Reset() {
 	*x = RemoveSpaceMetaResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[52]
+	mi := &file_cm_server_v1_server_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4534,7 +4603,7 @@ func (x *RemoveSpaceMetaResponse) String() string {
 func (*RemoveSpaceMetaResponse) ProtoMessage() {}
 
 func (x *RemoveSpaceMetaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[52]
+	mi := &file_cm_server_v1_server_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4547,7 +4616,7 @@ func (x *RemoveSpaceMetaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveSpaceMetaResponse.ProtoReflect.Descriptor instead.
 func (*RemoveSpaceMetaResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{52}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RemoveSpaceMetaResponse) GetRemoved() bool {
@@ -4584,7 +4653,7 @@ type CloseRequest struct {
 
 func (x *CloseRequest) Reset() {
 	*x = CloseRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[53]
+	mi := &file_cm_server_v1_server_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4596,7 +4665,7 @@ func (x *CloseRequest) String() string {
 func (*CloseRequest) ProtoMessage() {}
 
 func (x *CloseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[53]
+	mi := &file_cm_server_v1_server_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4609,7 +4678,7 @@ func (x *CloseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseRequest.ProtoReflect.Descriptor instead.
 func (*CloseRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{53}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CloseRequest) GetSession() string {
@@ -4635,7 +4704,7 @@ type CloseResponse struct {
 
 func (x *CloseResponse) Reset() {
 	*x = CloseResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[54]
+	mi := &file_cm_server_v1_server_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4647,7 +4716,7 @@ func (x *CloseResponse) String() string {
 func (*CloseResponse) ProtoMessage() {}
 
 func (x *CloseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[54]
+	mi := &file_cm_server_v1_server_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4660,7 +4729,7 @@ func (x *CloseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseResponse.ProtoReflect.Descriptor instead.
 func (*CloseResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{54}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *CloseResponse) GetOutcome() CloseOutcome {
@@ -4680,7 +4749,7 @@ type DetachRequest struct {
 
 func (x *DetachRequest) Reset() {
 	*x = DetachRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[55]
+	mi := &file_cm_server_v1_server_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4692,7 +4761,7 @@ func (x *DetachRequest) String() string {
 func (*DetachRequest) ProtoMessage() {}
 
 func (x *DetachRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[55]
+	mi := &file_cm_server_v1_server_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4705,7 +4774,7 @@ func (x *DetachRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachRequest.ProtoReflect.Descriptor instead.
 func (*DetachRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{55}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *DetachRequest) GetSessions() []string {
@@ -4732,7 +4801,7 @@ type DetachResponse struct {
 
 func (x *DetachResponse) Reset() {
 	*x = DetachResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[56]
+	mi := &file_cm_server_v1_server_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4744,7 +4813,7 @@ func (x *DetachResponse) String() string {
 func (*DetachResponse) ProtoMessage() {}
 
 func (x *DetachResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[56]
+	mi := &file_cm_server_v1_server_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4757,7 +4826,7 @@ func (x *DetachResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachResponse.ProtoReflect.Descriptor instead.
 func (*DetachResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{56}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DetachResponse) GetDetached() map[string]uint32 {
@@ -4801,7 +4870,7 @@ type UpgradeClientsRequest struct {
 
 func (x *UpgradeClientsRequest) Reset() {
 	*x = UpgradeClientsRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[57]
+	mi := &file_cm_server_v1_server_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4813,7 +4882,7 @@ func (x *UpgradeClientsRequest) String() string {
 func (*UpgradeClientsRequest) ProtoMessage() {}
 
 func (x *UpgradeClientsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[57]
+	mi := &file_cm_server_v1_server_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4826,7 +4895,7 @@ func (x *UpgradeClientsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpgradeClientsRequest.ProtoReflect.Descriptor instead.
 func (*UpgradeClientsRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{57}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *UpgradeClientsRequest) GetSessions() []string {
@@ -4870,7 +4939,7 @@ type UpgradeClientsResponse struct {
 
 func (x *UpgradeClientsResponse) Reset() {
 	*x = UpgradeClientsResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[58]
+	mi := &file_cm_server_v1_server_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4882,7 +4951,7 @@ func (x *UpgradeClientsResponse) String() string {
 func (*UpgradeClientsResponse) ProtoMessage() {}
 
 func (x *UpgradeClientsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[58]
+	mi := &file_cm_server_v1_server_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4895,7 +4964,7 @@ func (x *UpgradeClientsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpgradeClientsResponse.ProtoReflect.Descriptor instead.
 func (*UpgradeClientsResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{58}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *UpgradeClientsResponse) GetAsked() map[string]uint32 {
@@ -4941,7 +5010,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[59]
+	mi := &file_cm_server_v1_server_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4953,7 +5022,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[59]
+	mi := &file_cm_server_v1_server_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4966,7 +5035,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{59}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ListRequest) GetPrefix() string {
@@ -4999,7 +5068,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[60]
+	mi := &file_cm_server_v1_server_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5011,7 +5080,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[60]
+	mi := &file_cm_server_v1_server_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5024,7 +5093,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{60}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ListResponse) GetSessions() []*Session {
@@ -5228,7 +5297,7 @@ type Session struct {
 
 func (x *Session) Reset() {
 	*x = Session{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[61]
+	mi := &file_cm_server_v1_server_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5240,7 +5309,7 @@ func (x *Session) String() string {
 func (*Session) ProtoMessage() {}
 
 func (x *Session) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[61]
+	mi := &file_cm_server_v1_server_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5253,7 +5322,7 @@ func (x *Session) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Session.ProtoReflect.Descriptor instead.
 func (*Session) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{61}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *Session) GetName() string {
@@ -5545,7 +5614,7 @@ type TerminalMode struct {
 
 func (x *TerminalMode) Reset() {
 	*x = TerminalMode{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[62]
+	mi := &file_cm_server_v1_server_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5557,7 +5626,7 @@ func (x *TerminalMode) String() string {
 func (*TerminalMode) ProtoMessage() {}
 
 func (x *TerminalMode) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[62]
+	mi := &file_cm_server_v1_server_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5570,7 +5639,7 @@ func (x *TerminalMode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalMode.ProtoReflect.Descriptor instead.
 func (*TerminalMode) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{62}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *TerminalMode) GetKey() string {
@@ -5619,7 +5688,7 @@ type LocationFrame struct {
 
 func (x *LocationFrame) Reset() {
 	*x = LocationFrame{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[63]
+	mi := &file_cm_server_v1_server_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5631,7 +5700,7 @@ func (x *LocationFrame) String() string {
 func (*LocationFrame) ProtoMessage() {}
 
 func (x *LocationFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[63]
+	mi := &file_cm_server_v1_server_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5644,7 +5713,7 @@ func (x *LocationFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocationFrame.ProtoReflect.Descriptor instead.
 func (*LocationFrame) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{63}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *LocationFrame) GetId() string {
@@ -5717,7 +5786,7 @@ type KillRequest struct {
 
 func (x *KillRequest) Reset() {
 	*x = KillRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[64]
+	mi := &file_cm_server_v1_server_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5729,7 +5798,7 @@ func (x *KillRequest) String() string {
 func (*KillRequest) ProtoMessage() {}
 
 func (x *KillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[64]
+	mi := &file_cm_server_v1_server_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5742,7 +5811,7 @@ func (x *KillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillRequest.ProtoReflect.Descriptor instead.
 func (*KillRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{64}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *KillRequest) GetSessions() []string {
@@ -5811,7 +5880,7 @@ type KillResponse struct {
 
 func (x *KillResponse) Reset() {
 	*x = KillResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[65]
+	mi := &file_cm_server_v1_server_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5823,7 +5892,7 @@ func (x *KillResponse) String() string {
 func (*KillResponse) ProtoMessage() {}
 
 func (x *KillResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[65]
+	mi := &file_cm_server_v1_server_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5836,7 +5905,7 @@ func (x *KillResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillResponse.ProtoReflect.Descriptor instead.
 func (*KillResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{65}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *KillResponse) GetKilled() []string {
@@ -5877,7 +5946,7 @@ type SurvivingProcesses struct {
 
 func (x *SurvivingProcesses) Reset() {
 	*x = SurvivingProcesses{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[66]
+	mi := &file_cm_server_v1_server_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5889,7 +5958,7 @@ func (x *SurvivingProcesses) String() string {
 func (*SurvivingProcesses) ProtoMessage() {}
 
 func (x *SurvivingProcesses) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[66]
+	mi := &file_cm_server_v1_server_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5902,7 +5971,7 @@ func (x *SurvivingProcesses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SurvivingProcesses.ProtoReflect.Descriptor instead.
 func (*SurvivingProcesses) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{66}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *SurvivingProcesses) GetPids() []int32 {
@@ -5928,7 +5997,7 @@ type ForgetRequest struct {
 
 func (x *ForgetRequest) Reset() {
 	*x = ForgetRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[67]
+	mi := &file_cm_server_v1_server_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5940,7 +6009,7 @@ func (x *ForgetRequest) String() string {
 func (*ForgetRequest) ProtoMessage() {}
 
 func (x *ForgetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[67]
+	mi := &file_cm_server_v1_server_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5953,7 +6022,7 @@ func (x *ForgetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgetRequest.ProtoReflect.Descriptor instead.
 func (*ForgetRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{67}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ForgetRequest) GetSessions() []string {
@@ -5983,7 +6052,7 @@ type ForgetResponse struct {
 
 func (x *ForgetResponse) Reset() {
 	*x = ForgetResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[68]
+	mi := &file_cm_server_v1_server_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5995,7 +6064,7 @@ func (x *ForgetResponse) String() string {
 func (*ForgetResponse) ProtoMessage() {}
 
 func (x *ForgetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[68]
+	mi := &file_cm_server_v1_server_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6008,7 +6077,7 @@ func (x *ForgetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgetResponse.ProtoReflect.Descriptor instead.
 func (*ForgetResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{68}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ForgetResponse) GetForgotten() []string {
@@ -6037,7 +6106,7 @@ type ShelveRequest struct {
 
 func (x *ShelveRequest) Reset() {
 	*x = ShelveRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[69]
+	mi := &file_cm_server_v1_server_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6049,7 +6118,7 @@ func (x *ShelveRequest) String() string {
 func (*ShelveRequest) ProtoMessage() {}
 
 func (x *ShelveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[69]
+	mi := &file_cm_server_v1_server_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6062,7 +6131,7 @@ func (x *ShelveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShelveRequest.ProtoReflect.Descriptor instead.
 func (*ShelveRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{69}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ShelveRequest) GetSessions() []string {
@@ -6094,7 +6163,7 @@ type ShelveResponse struct {
 
 func (x *ShelveResponse) Reset() {
 	*x = ShelveResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[70]
+	mi := &file_cm_server_v1_server_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6106,7 +6175,7 @@ func (x *ShelveResponse) String() string {
 func (*ShelveResponse) ProtoMessage() {}
 
 func (x *ShelveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[70]
+	mi := &file_cm_server_v1_server_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6119,7 +6188,7 @@ func (x *ShelveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShelveResponse.ProtoReflect.Descriptor instead.
 func (*ShelveResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{70}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ShelveResponse) GetShelved() []string {
@@ -6160,7 +6229,7 @@ type RestoreRequest struct {
 
 func (x *RestoreRequest) Reset() {
 	*x = RestoreRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[71]
+	mi := &file_cm_server_v1_server_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6172,7 +6241,7 @@ func (x *RestoreRequest) String() string {
 func (*RestoreRequest) ProtoMessage() {}
 
 func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[71]
+	mi := &file_cm_server_v1_server_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6185,7 +6254,7 @@ func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{71}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RestoreRequest) GetSessions() []string {
@@ -6238,7 +6307,7 @@ type RestoreResponse struct {
 
 func (x *RestoreResponse) Reset() {
 	*x = RestoreResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[72]
+	mi := &file_cm_server_v1_server_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6250,7 +6319,7 @@ func (x *RestoreResponse) String() string {
 func (*RestoreResponse) ProtoMessage() {}
 
 func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[72]
+	mi := &file_cm_server_v1_server_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6263,7 +6332,7 @@ func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreResponse.ProtoReflect.Descriptor instead.
 func (*RestoreResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{72}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RestoreResponse) GetRestored() []string {
@@ -6337,7 +6406,7 @@ type SwitchRequest struct {
 
 func (x *SwitchRequest) Reset() {
 	*x = SwitchRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[73]
+	mi := &file_cm_server_v1_server_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6349,7 +6418,7 @@ func (x *SwitchRequest) String() string {
 func (*SwitchRequest) ProtoMessage() {}
 
 func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[73]
+	mi := &file_cm_server_v1_server_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6362,7 +6431,7 @@ func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchRequest.ProtoReflect.Descriptor instead.
 func (*SwitchRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{73}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *SwitchRequest) GetSession() string {
@@ -6444,7 +6513,7 @@ type SwitchResponse struct {
 
 func (x *SwitchResponse) Reset() {
 	*x = SwitchResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[74]
+	mi := &file_cm_server_v1_server_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6456,7 +6525,7 @@ func (x *SwitchResponse) String() string {
 func (*SwitchResponse) ProtoMessage() {}
 
 func (x *SwitchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[74]
+	mi := &file_cm_server_v1_server_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6469,7 +6538,7 @@ func (x *SwitchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchResponse.ProtoReflect.Descriptor instead.
 func (*SwitchResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{74}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *SwitchResponse) GetAsked() uint32 {
@@ -6538,7 +6607,7 @@ type BindRequest struct {
 
 func (x *BindRequest) Reset() {
 	*x = BindRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[75]
+	mi := &file_cm_server_v1_server_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6550,7 +6619,7 @@ func (x *BindRequest) String() string {
 func (*BindRequest) ProtoMessage() {}
 
 func (x *BindRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[75]
+	mi := &file_cm_server_v1_server_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6563,7 +6632,7 @@ func (x *BindRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BindRequest.ProtoReflect.Descriptor instead.
 func (*BindRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{75}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *BindRequest) GetName() string {
@@ -6607,7 +6676,7 @@ type BindResponse struct {
 
 func (x *BindResponse) Reset() {
 	*x = BindResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[76]
+	mi := &file_cm_server_v1_server_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6619,7 +6688,7 @@ func (x *BindResponse) String() string {
 func (*BindResponse) ProtoMessage() {}
 
 func (x *BindResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[76]
+	mi := &file_cm_server_v1_server_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6632,7 +6701,7 @@ func (x *BindResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BindResponse.ProtoReflect.Descriptor instead.
 func (*BindResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{76}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *BindResponse) GetSessionId() string {
@@ -6658,7 +6727,7 @@ type UnbindRequest struct {
 
 func (x *UnbindRequest) Reset() {
 	*x = UnbindRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[77]
+	mi := &file_cm_server_v1_server_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6670,7 +6739,7 @@ func (x *UnbindRequest) String() string {
 func (*UnbindRequest) ProtoMessage() {}
 
 func (x *UnbindRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[77]
+	mi := &file_cm_server_v1_server_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6683,7 +6752,7 @@ func (x *UnbindRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnbindRequest.ProtoReflect.Descriptor instead.
 func (*UnbindRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{77}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *UnbindRequest) GetName() string {
@@ -6706,7 +6775,7 @@ type UnbindResponse struct {
 
 func (x *UnbindResponse) Reset() {
 	*x = UnbindResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[78]
+	mi := &file_cm_server_v1_server_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6718,7 +6787,7 @@ func (x *UnbindResponse) String() string {
 func (*UnbindResponse) ProtoMessage() {}
 
 func (x *UnbindResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[78]
+	mi := &file_cm_server_v1_server_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6731,7 +6800,7 @@ func (x *UnbindResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnbindResponse.ProtoReflect.Descriptor instead.
 func (*UnbindResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{78}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *UnbindResponse) GetRemoved() bool {
@@ -6791,7 +6860,7 @@ type SendRequest struct {
 
 func (x *SendRequest) Reset() {
 	*x = SendRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[79]
+	mi := &file_cm_server_v1_server_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6803,7 +6872,7 @@ func (x *SendRequest) String() string {
 func (*SendRequest) ProtoMessage() {}
 
 func (x *SendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[79]
+	mi := &file_cm_server_v1_server_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6816,7 +6885,7 @@ func (x *SendRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRequest.ProtoReflect.Descriptor instead.
 func (*SendRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{79}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *SendRequest) GetSession() string {
@@ -6885,7 +6954,7 @@ type SendResponse struct {
 
 func (x *SendResponse) Reset() {
 	*x = SendResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[80]
+	mi := &file_cm_server_v1_server_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6897,7 +6966,7 @@ func (x *SendResponse) String() string {
 func (*SendResponse) ProtoMessage() {}
 
 func (x *SendResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[80]
+	mi := &file_cm_server_v1_server_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6910,7 +6979,7 @@ func (x *SendResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendResponse.ProtoReflect.Descriptor instead.
 func (*SendResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{80}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *SendResponse) GetShellReports() bool {
@@ -6937,7 +7006,7 @@ type HistoryRequest struct {
 
 func (x *HistoryRequest) Reset() {
 	*x = HistoryRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[81]
+	mi := &file_cm_server_v1_server_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6949,7 +7018,7 @@ func (x *HistoryRequest) String() string {
 func (*HistoryRequest) ProtoMessage() {}
 
 func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[81]
+	mi := &file_cm_server_v1_server_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6962,7 +7031,7 @@ func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryRequest.ProtoReflect.Descriptor instead.
 func (*HistoryRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{81}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *HistoryRequest) GetSession() string {
@@ -6988,7 +7057,7 @@ type HistoryResponse struct {
 
 func (x *HistoryResponse) Reset() {
 	*x = HistoryResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[82]
+	mi := &file_cm_server_v1_server_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7000,7 +7069,7 @@ func (x *HistoryResponse) String() string {
 func (*HistoryResponse) ProtoMessage() {}
 
 func (x *HistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[82]
+	mi := &file_cm_server_v1_server_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7013,7 +7082,7 @@ func (x *HistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryResponse.ProtoReflect.Descriptor instead.
 func (*HistoryResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{82}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *HistoryResponse) GetData() []byte {
@@ -7036,7 +7105,7 @@ type HistoryPageRequest struct {
 
 func (x *HistoryPageRequest) Reset() {
 	*x = HistoryPageRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[83]
+	mi := &file_cm_server_v1_server_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7048,7 +7117,7 @@ func (x *HistoryPageRequest) String() string {
 func (*HistoryPageRequest) ProtoMessage() {}
 
 func (x *HistoryPageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[83]
+	mi := &file_cm_server_v1_server_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7061,7 +7130,7 @@ func (x *HistoryPageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryPageRequest.ProtoReflect.Descriptor instead.
 func (*HistoryPageRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{83}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *HistoryPageRequest) GetSession() string {
@@ -7103,7 +7172,7 @@ type HistoryPageResponse struct {
 
 func (x *HistoryPageResponse) Reset() {
 	*x = HistoryPageResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[84]
+	mi := &file_cm_server_v1_server_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7115,7 +7184,7 @@ func (x *HistoryPageResponse) String() string {
 func (*HistoryPageResponse) ProtoMessage() {}
 
 func (x *HistoryPageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[84]
+	mi := &file_cm_server_v1_server_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7128,7 +7197,7 @@ func (x *HistoryPageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryPageResponse.ProtoReflect.Descriptor instead.
 func (*HistoryPageResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{84}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *HistoryPageResponse) GetData() []byte {
@@ -7168,7 +7237,7 @@ type GetEnvRequest struct {
 
 func (x *GetEnvRequest) Reset() {
 	*x = GetEnvRequest{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[85]
+	mi := &file_cm_server_v1_server_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7180,7 +7249,7 @@ func (x *GetEnvRequest) String() string {
 func (*GetEnvRequest) ProtoMessage() {}
 
 func (x *GetEnvRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[85]
+	mi := &file_cm_server_v1_server_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7193,7 +7262,7 @@ func (x *GetEnvRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnvRequest.ProtoReflect.Descriptor instead.
 func (*GetEnvRequest) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{85}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *GetEnvRequest) GetSession() string {
@@ -7213,7 +7282,7 @@ type GetEnvResponse struct {
 
 func (x *GetEnvResponse) Reset() {
 	*x = GetEnvResponse{}
-	mi := &file_cm_server_v1_server_proto_msgTypes[86]
+	mi := &file_cm_server_v1_server_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7225,7 +7294,7 @@ func (x *GetEnvResponse) String() string {
 func (*GetEnvResponse) ProtoMessage() {}
 
 func (x *GetEnvResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cm_server_v1_server_proto_msgTypes[86]
+	mi := &file_cm_server_v1_server_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7238,7 +7307,7 @@ func (x *GetEnvResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnvResponse.ProtoReflect.Descriptor instead.
 func (*GetEnvResponse) Descriptor() ([]byte, []int) {
-	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{86}
+	return file_cm_server_v1_server_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *GetEnvResponse) GetEnv() map[string]string {
@@ -7331,15 +7400,16 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\x06detail\x18\x06 \x01(\tR\x06detail\x12\x18\n" +
 	"\afixable\x18\a \x01(\bR\afixable\"\x11\n" +
 	"\x0fShutdownRequest\"\x12\n" +
-	"\x10ShutdownResponse\"\x9e\x02\n" +
+	"\x10ShutdownResponse\"\xd7\x02\n" +
 	"\rAttachRequest\x12(\n" +
 	"\x04open\x18\x01 \x01(\v2\x12.cm.server.v1.OpenH\x00R\x04open\x12+\n" +
 	"\x05input\x18\x02 \x01(\v2\x13.cm.server.v1.InputH\x00R\x05input\x12.\n" +
 	"\x06resize\x18\x03 \x01(\v2\x14.cm.server.v1.ResizeH\x00R\x06resize\x12.\n" +
 	"\x06detach\x18\x04 \x01(\v2\x14.cm.server.v1.DetachH\x00R\x06detach\x12M\n" +
-	"\x11terminal_graphics\x18\x05 \x01(\v2\x1e.cm.server.v1.TerminalGraphicsH\x00R\x10terminalGraphicsB\a\n" +
-	"\x05event\"\xe0\n" +
-	"\n" +
+	"\x11terminal_graphics\x18\x05 \x01(\v2\x1e.cm.server.v1.TerminalGraphicsH\x00R\x10terminalGraphics\x127\n" +
+	"\theartbeat\x18\x06 \x01(\v2\x17.cm.server.v1.HeartbeatH\x00R\theartbeatB\a\n" +
+	"\x05event\"\v\n" +
+	"\tHeartbeat\"\x83\v\n" +
 	"\x04Open\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\rR\x04rows\x12\x12\n" +
@@ -7380,7 +7450,8 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\tssh_agent\x18  \x01(\tR\bsshAgent\x12#\n" +
 	"\rremote_client\x18! \x01(\bR\fremoteClient\x12<\n" +
 	"\bforwards\x18\" \x03(\v2 .cm.server.v1.Open.ForwardsEntryR\bforwards\x12'\n" +
-	"\x0fclient_instance\x18# \x01(\tR\x0eclientInstance\x1a<\n" +
+	"\x0fclient_instance\x18# \x01(\tR\x0eclientInstance\x12!\n" +
+	"\fheartbeat_ms\x18$ \x01(\rR\vheartbeatMs\x1a<\n" +
 	"\x0eClientEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +
@@ -7860,7 +7931,7 @@ func file_cm_server_v1_server_proto_rawDescGZIP() []byte {
 }
 
 var file_cm_server_v1_server_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_cm_server_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 108)
+var file_cm_server_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 109)
 var file_cm_server_v1_server_proto_goTypes = []any{
 	(ReportedState)(0),              // 0: cm.server.v1.ReportedState
 	(WaitState)(0),                  // 1: cm.server.v1.WaitState
@@ -7884,223 +7955,225 @@ var file_cm_server_v1_server_proto_goTypes = []any{
 	(*ShutdownRequest)(nil),         // 19: cm.server.v1.ShutdownRequest
 	(*ShutdownResponse)(nil),        // 20: cm.server.v1.ShutdownResponse
 	(*AttachRequest)(nil),           // 21: cm.server.v1.AttachRequest
-	(*Open)(nil),                    // 22: cm.server.v1.Open
-	(*TerminalGraphics)(nil),        // 23: cm.server.v1.TerminalGraphics
-	(*Images)(nil),                  // 24: cm.server.v1.Images
-	(*AttachedClient)(nil),          // 25: cm.server.v1.AttachedClient
-	(*Input)(nil),                   // 26: cm.server.v1.Input
-	(*Resize)(nil),                  // 27: cm.server.v1.Resize
-	(*Detach)(nil),                  // 28: cm.server.v1.Detach
-	(*AttachResponse)(nil),          // 29: cm.server.v1.AttachResponse
-	(*Hosting)(nil),                 // 30: cm.server.v1.Hosting
-	(*Query)(nil),                   // 31: cm.server.v1.Query
-	(*Detached)(nil),                // 32: cm.server.v1.Detached
-	(*Metadata)(nil),                // 33: cm.server.v1.Metadata
-	(*Opened)(nil),                  // 34: cm.server.v1.Opened
-	(*Output)(nil),                  // 35: cm.server.v1.Output
-	(*Exited)(nil),                  // 36: cm.server.v1.Exited
-	(*SignalRequest)(nil),           // 37: cm.server.v1.SignalRequest
-	(*SignalResponse)(nil),          // 38: cm.server.v1.SignalResponse
-	(*TagRequest)(nil),              // 39: cm.server.v1.TagRequest
-	(*TagResponse)(nil),             // 40: cm.server.v1.TagResponse
-	(*SpacesRequest)(nil),           // 41: cm.server.v1.SpacesRequest
-	(*SpacesResponse)(nil),          // 42: cm.server.v1.SpacesResponse
-	(*Space)(nil),                   // 43: cm.server.v1.Space
-	(*CreateSpaceRequest)(nil),      // 44: cm.server.v1.CreateSpaceRequest
-	(*CreateSpaceResponse)(nil),     // 45: cm.server.v1.CreateSpaceResponse
-	(*RemoveSpaceRequest)(nil),      // 46: cm.server.v1.RemoveSpaceRequest
-	(*RemoveSpaceResponse)(nil),     // 47: cm.server.v1.RemoveSpaceResponse
-	(*MoveRequest)(nil),             // 48: cm.server.v1.MoveRequest
-	(*MoveResponse)(nil),            // 49: cm.server.v1.MoveResponse
-	(*SpaceMetaEntry)(nil),          // 50: cm.server.v1.SpaceMetaEntry
-	(*ListSpaceMetaRequest)(nil),    // 51: cm.server.v1.ListSpaceMetaRequest
-	(*ListSpaceMetaResponse)(nil),   // 52: cm.server.v1.ListSpaceMetaResponse
-	(*GetSpaceMetaRequest)(nil),     // 53: cm.server.v1.GetSpaceMetaRequest
-	(*GetSpaceMetaResponse)(nil),    // 54: cm.server.v1.GetSpaceMetaResponse
-	(*SetSpaceMetaRequest)(nil),     // 55: cm.server.v1.SetSpaceMetaRequest
-	(*SetSpaceMetaResponse)(nil),    // 56: cm.server.v1.SetSpaceMetaResponse
-	(*RemoveSpaceMetaRequest)(nil),  // 57: cm.server.v1.RemoveSpaceMetaRequest
-	(*RemoveSpaceMetaResponse)(nil), // 58: cm.server.v1.RemoveSpaceMetaResponse
-	(*CloseRequest)(nil),            // 59: cm.server.v1.CloseRequest
-	(*CloseResponse)(nil),           // 60: cm.server.v1.CloseResponse
-	(*DetachRequest)(nil),           // 61: cm.server.v1.DetachRequest
-	(*DetachResponse)(nil),          // 62: cm.server.v1.DetachResponse
-	(*UpgradeClientsRequest)(nil),   // 63: cm.server.v1.UpgradeClientsRequest
-	(*UpgradeClientsResponse)(nil),  // 64: cm.server.v1.UpgradeClientsResponse
-	(*ListRequest)(nil),             // 65: cm.server.v1.ListRequest
-	(*ListResponse)(nil),            // 66: cm.server.v1.ListResponse
-	(*Session)(nil),                 // 67: cm.server.v1.Session
-	(*TerminalMode)(nil),            // 68: cm.server.v1.TerminalMode
-	(*LocationFrame)(nil),           // 69: cm.server.v1.LocationFrame
-	(*KillRequest)(nil),             // 70: cm.server.v1.KillRequest
-	(*KillResponse)(nil),            // 71: cm.server.v1.KillResponse
-	(*SurvivingProcesses)(nil),      // 72: cm.server.v1.SurvivingProcesses
-	(*ForgetRequest)(nil),           // 73: cm.server.v1.ForgetRequest
-	(*ForgetResponse)(nil),          // 74: cm.server.v1.ForgetResponse
-	(*ShelveRequest)(nil),           // 75: cm.server.v1.ShelveRequest
-	(*ShelveResponse)(nil),          // 76: cm.server.v1.ShelveResponse
-	(*RestoreRequest)(nil),          // 77: cm.server.v1.RestoreRequest
-	(*RestoreResponse)(nil),         // 78: cm.server.v1.RestoreResponse
-	(*SwitchRequest)(nil),           // 79: cm.server.v1.SwitchRequest
-	(*SwitchResponse)(nil),          // 80: cm.server.v1.SwitchResponse
-	(*BindRequest)(nil),             // 81: cm.server.v1.BindRequest
-	(*BindResponse)(nil),            // 82: cm.server.v1.BindResponse
-	(*UnbindRequest)(nil),           // 83: cm.server.v1.UnbindRequest
-	(*UnbindResponse)(nil),          // 84: cm.server.v1.UnbindResponse
-	(*SendRequest)(nil),             // 85: cm.server.v1.SendRequest
-	(*SendResponse)(nil),            // 86: cm.server.v1.SendResponse
-	(*HistoryRequest)(nil),          // 87: cm.server.v1.HistoryRequest
-	(*HistoryResponse)(nil),         // 88: cm.server.v1.HistoryResponse
-	(*HistoryPageRequest)(nil),      // 89: cm.server.v1.HistoryPageRequest
-	(*HistoryPageResponse)(nil),     // 90: cm.server.v1.HistoryPageResponse
-	(*GetEnvRequest)(nil),           // 91: cm.server.v1.GetEnvRequest
-	(*GetEnvResponse)(nil),          // 92: cm.server.v1.GetEnvResponse
-	nil,                             // 93: cm.server.v1.Open.ClientEnvEntry
-	nil,                             // 94: cm.server.v1.Open.TagsEntry
-	nil,                             // 95: cm.server.v1.Open.ForwardsEntry
-	nil,                             // 96: cm.server.v1.TagRequest.SetEntry
-	nil,                             // 97: cm.server.v1.TagResponse.TagsEntry
-	nil,                             // 98: cm.server.v1.RemoveSpaceResponse.ErrorsEntry
-	nil,                             // 99: cm.server.v1.MoveResponse.MovedEntry
-	nil,                             // 100: cm.server.v1.MoveResponse.ErrorsEntry
-	nil,                             // 101: cm.server.v1.DetachResponse.DetachedEntry
-	nil,                             // 102: cm.server.v1.DetachResponse.ErrorsEntry
-	nil,                             // 103: cm.server.v1.UpgradeClientsResponse.AskedEntry
-	nil,                             // 104: cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
-	nil,                             // 105: cm.server.v1.UpgradeClientsResponse.ErrorsEntry
-	nil,                             // 106: cm.server.v1.Session.TagsEntry
-	nil,                             // 107: cm.server.v1.KillResponse.ErrorsEntry
-	nil,                             // 108: cm.server.v1.KillResponse.SurvivingEntry
-	nil,                             // 109: cm.server.v1.KillResponse.UnboundEntry
-	nil,                             // 110: cm.server.v1.ForgetResponse.ErrorsEntry
-	nil,                             // 111: cm.server.v1.ShelveResponse.ErrorsEntry
-	nil,                             // 112: cm.server.v1.RestoreResponse.ErrorsEntry
-	nil,                             // 113: cm.server.v1.GetEnvResponse.EnvEntry
+	(*Heartbeat)(nil),               // 22: cm.server.v1.Heartbeat
+	(*Open)(nil),                    // 23: cm.server.v1.Open
+	(*TerminalGraphics)(nil),        // 24: cm.server.v1.TerminalGraphics
+	(*Images)(nil),                  // 25: cm.server.v1.Images
+	(*AttachedClient)(nil),          // 26: cm.server.v1.AttachedClient
+	(*Input)(nil),                   // 27: cm.server.v1.Input
+	(*Resize)(nil),                  // 28: cm.server.v1.Resize
+	(*Detach)(nil),                  // 29: cm.server.v1.Detach
+	(*AttachResponse)(nil),          // 30: cm.server.v1.AttachResponse
+	(*Hosting)(nil),                 // 31: cm.server.v1.Hosting
+	(*Query)(nil),                   // 32: cm.server.v1.Query
+	(*Detached)(nil),                // 33: cm.server.v1.Detached
+	(*Metadata)(nil),                // 34: cm.server.v1.Metadata
+	(*Opened)(nil),                  // 35: cm.server.v1.Opened
+	(*Output)(nil),                  // 36: cm.server.v1.Output
+	(*Exited)(nil),                  // 37: cm.server.v1.Exited
+	(*SignalRequest)(nil),           // 38: cm.server.v1.SignalRequest
+	(*SignalResponse)(nil),          // 39: cm.server.v1.SignalResponse
+	(*TagRequest)(nil),              // 40: cm.server.v1.TagRequest
+	(*TagResponse)(nil),             // 41: cm.server.v1.TagResponse
+	(*SpacesRequest)(nil),           // 42: cm.server.v1.SpacesRequest
+	(*SpacesResponse)(nil),          // 43: cm.server.v1.SpacesResponse
+	(*Space)(nil),                   // 44: cm.server.v1.Space
+	(*CreateSpaceRequest)(nil),      // 45: cm.server.v1.CreateSpaceRequest
+	(*CreateSpaceResponse)(nil),     // 46: cm.server.v1.CreateSpaceResponse
+	(*RemoveSpaceRequest)(nil),      // 47: cm.server.v1.RemoveSpaceRequest
+	(*RemoveSpaceResponse)(nil),     // 48: cm.server.v1.RemoveSpaceResponse
+	(*MoveRequest)(nil),             // 49: cm.server.v1.MoveRequest
+	(*MoveResponse)(nil),            // 50: cm.server.v1.MoveResponse
+	(*SpaceMetaEntry)(nil),          // 51: cm.server.v1.SpaceMetaEntry
+	(*ListSpaceMetaRequest)(nil),    // 52: cm.server.v1.ListSpaceMetaRequest
+	(*ListSpaceMetaResponse)(nil),   // 53: cm.server.v1.ListSpaceMetaResponse
+	(*GetSpaceMetaRequest)(nil),     // 54: cm.server.v1.GetSpaceMetaRequest
+	(*GetSpaceMetaResponse)(nil),    // 55: cm.server.v1.GetSpaceMetaResponse
+	(*SetSpaceMetaRequest)(nil),     // 56: cm.server.v1.SetSpaceMetaRequest
+	(*SetSpaceMetaResponse)(nil),    // 57: cm.server.v1.SetSpaceMetaResponse
+	(*RemoveSpaceMetaRequest)(nil),  // 58: cm.server.v1.RemoveSpaceMetaRequest
+	(*RemoveSpaceMetaResponse)(nil), // 59: cm.server.v1.RemoveSpaceMetaResponse
+	(*CloseRequest)(nil),            // 60: cm.server.v1.CloseRequest
+	(*CloseResponse)(nil),           // 61: cm.server.v1.CloseResponse
+	(*DetachRequest)(nil),           // 62: cm.server.v1.DetachRequest
+	(*DetachResponse)(nil),          // 63: cm.server.v1.DetachResponse
+	(*UpgradeClientsRequest)(nil),   // 64: cm.server.v1.UpgradeClientsRequest
+	(*UpgradeClientsResponse)(nil),  // 65: cm.server.v1.UpgradeClientsResponse
+	(*ListRequest)(nil),             // 66: cm.server.v1.ListRequest
+	(*ListResponse)(nil),            // 67: cm.server.v1.ListResponse
+	(*Session)(nil),                 // 68: cm.server.v1.Session
+	(*TerminalMode)(nil),            // 69: cm.server.v1.TerminalMode
+	(*LocationFrame)(nil),           // 70: cm.server.v1.LocationFrame
+	(*KillRequest)(nil),             // 71: cm.server.v1.KillRequest
+	(*KillResponse)(nil),            // 72: cm.server.v1.KillResponse
+	(*SurvivingProcesses)(nil),      // 73: cm.server.v1.SurvivingProcesses
+	(*ForgetRequest)(nil),           // 74: cm.server.v1.ForgetRequest
+	(*ForgetResponse)(nil),          // 75: cm.server.v1.ForgetResponse
+	(*ShelveRequest)(nil),           // 76: cm.server.v1.ShelveRequest
+	(*ShelveResponse)(nil),          // 77: cm.server.v1.ShelveResponse
+	(*RestoreRequest)(nil),          // 78: cm.server.v1.RestoreRequest
+	(*RestoreResponse)(nil),         // 79: cm.server.v1.RestoreResponse
+	(*SwitchRequest)(nil),           // 80: cm.server.v1.SwitchRequest
+	(*SwitchResponse)(nil),          // 81: cm.server.v1.SwitchResponse
+	(*BindRequest)(nil),             // 82: cm.server.v1.BindRequest
+	(*BindResponse)(nil),            // 83: cm.server.v1.BindResponse
+	(*UnbindRequest)(nil),           // 84: cm.server.v1.UnbindRequest
+	(*UnbindResponse)(nil),          // 85: cm.server.v1.UnbindResponse
+	(*SendRequest)(nil),             // 86: cm.server.v1.SendRequest
+	(*SendResponse)(nil),            // 87: cm.server.v1.SendResponse
+	(*HistoryRequest)(nil),          // 88: cm.server.v1.HistoryRequest
+	(*HistoryResponse)(nil),         // 89: cm.server.v1.HistoryResponse
+	(*HistoryPageRequest)(nil),      // 90: cm.server.v1.HistoryPageRequest
+	(*HistoryPageResponse)(nil),     // 91: cm.server.v1.HistoryPageResponse
+	(*GetEnvRequest)(nil),           // 92: cm.server.v1.GetEnvRequest
+	(*GetEnvResponse)(nil),          // 93: cm.server.v1.GetEnvResponse
+	nil,                             // 94: cm.server.v1.Open.ClientEnvEntry
+	nil,                             // 95: cm.server.v1.Open.TagsEntry
+	nil,                             // 96: cm.server.v1.Open.ForwardsEntry
+	nil,                             // 97: cm.server.v1.TagRequest.SetEntry
+	nil,                             // 98: cm.server.v1.TagResponse.TagsEntry
+	nil,                             // 99: cm.server.v1.RemoveSpaceResponse.ErrorsEntry
+	nil,                             // 100: cm.server.v1.MoveResponse.MovedEntry
+	nil,                             // 101: cm.server.v1.MoveResponse.ErrorsEntry
+	nil,                             // 102: cm.server.v1.DetachResponse.DetachedEntry
+	nil,                             // 103: cm.server.v1.DetachResponse.ErrorsEntry
+	nil,                             // 104: cm.server.v1.UpgradeClientsResponse.AskedEntry
+	nil,                             // 105: cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
+	nil,                             // 106: cm.server.v1.UpgradeClientsResponse.ErrorsEntry
+	nil,                             // 107: cm.server.v1.Session.TagsEntry
+	nil,                             // 108: cm.server.v1.KillResponse.ErrorsEntry
+	nil,                             // 109: cm.server.v1.KillResponse.SurvivingEntry
+	nil,                             // 110: cm.server.v1.KillResponse.UnboundEntry
+	nil,                             // 111: cm.server.v1.ForgetResponse.ErrorsEntry
+	nil,                             // 112: cm.server.v1.ShelveResponse.ErrorsEntry
+	nil,                             // 113: cm.server.v1.RestoreResponse.ErrorsEntry
+	nil,                             // 114: cm.server.v1.GetEnvResponse.EnvEntry
 }
 var file_cm_server_v1_server_proto_depIdxs = []int32{
 	0,   // 0: cm.server.v1.ReportRequest.state:type_name -> cm.server.v1.ReportedState
 	1,   // 1: cm.server.v1.WaitRequest.until:type_name -> cm.server.v1.WaitState
 	4,   // 2: cm.server.v1.WaitResponse.state:type_name -> cm.server.v1.SessionState
 	18,  // 3: cm.server.v1.DoctorResponse.findings:type_name -> cm.server.v1.Finding
-	22,  // 4: cm.server.v1.AttachRequest.open:type_name -> cm.server.v1.Open
-	26,  // 5: cm.server.v1.AttachRequest.input:type_name -> cm.server.v1.Input
-	27,  // 6: cm.server.v1.AttachRequest.resize:type_name -> cm.server.v1.Resize
-	28,  // 7: cm.server.v1.AttachRequest.detach:type_name -> cm.server.v1.Detach
-	23,  // 8: cm.server.v1.AttachRequest.terminal_graphics:type_name -> cm.server.v1.TerminalGraphics
-	93,  // 9: cm.server.v1.Open.client_env:type_name -> cm.server.v1.Open.ClientEnvEntry
-	94,  // 10: cm.server.v1.Open.tags:type_name -> cm.server.v1.Open.TagsEntry
-	2,   // 11: cm.server.v1.Open.if_running:type_name -> cm.server.v1.IfRunning
-	95,  // 12: cm.server.v1.Open.forwards:type_name -> cm.server.v1.Open.ForwardsEntry
-	34,  // 13: cm.server.v1.AttachResponse.opened:type_name -> cm.server.v1.Opened
-	35,  // 14: cm.server.v1.AttachResponse.output:type_name -> cm.server.v1.Output
-	36,  // 15: cm.server.v1.AttachResponse.exited:type_name -> cm.server.v1.Exited
-	33,  // 16: cm.server.v1.AttachResponse.metadata:type_name -> cm.server.v1.Metadata
-	32,  // 17: cm.server.v1.AttachResponse.detached:type_name -> cm.server.v1.Detached
-	31,  // 18: cm.server.v1.AttachResponse.query:type_name -> cm.server.v1.Query
-	30,  // 19: cm.server.v1.AttachResponse.hosting:type_name -> cm.server.v1.Hosting
-	24,  // 20: cm.server.v1.AttachResponse.images:type_name -> cm.server.v1.Images
-	96,  // 21: cm.server.v1.TagRequest.set:type_name -> cm.server.v1.TagRequest.SetEntry
-	97,  // 22: cm.server.v1.TagResponse.tags:type_name -> cm.server.v1.TagResponse.TagsEntry
-	43,  // 23: cm.server.v1.SpacesResponse.spaces:type_name -> cm.server.v1.Space
-	98,  // 24: cm.server.v1.RemoveSpaceResponse.errors:type_name -> cm.server.v1.RemoveSpaceResponse.ErrorsEntry
-	99,  // 25: cm.server.v1.MoveResponse.moved:type_name -> cm.server.v1.MoveResponse.MovedEntry
-	100, // 26: cm.server.v1.MoveResponse.errors:type_name -> cm.server.v1.MoveResponse.ErrorsEntry
-	50,  // 27: cm.server.v1.ListSpaceMetaResponse.entries:type_name -> cm.server.v1.SpaceMetaEntry
-	50,  // 28: cm.server.v1.GetSpaceMetaResponse.entry:type_name -> cm.server.v1.SpaceMetaEntry
-	3,   // 29: cm.server.v1.CloseResponse.outcome:type_name -> cm.server.v1.CloseOutcome
-	101, // 30: cm.server.v1.DetachResponse.detached:type_name -> cm.server.v1.DetachResponse.DetachedEntry
-	102, // 31: cm.server.v1.DetachResponse.errors:type_name -> cm.server.v1.DetachResponse.ErrorsEntry
-	103, // 32: cm.server.v1.UpgradeClientsResponse.asked:type_name -> cm.server.v1.UpgradeClientsResponse.AskedEntry
-	104, // 33: cm.server.v1.UpgradeClientsResponse.already_current:type_name -> cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
-	105, // 34: cm.server.v1.UpgradeClientsResponse.errors:type_name -> cm.server.v1.UpgradeClientsResponse.ErrorsEntry
-	67,  // 35: cm.server.v1.ListResponse.sessions:type_name -> cm.server.v1.Session
-	4,   // 36: cm.server.v1.Session.state:type_name -> cm.server.v1.SessionState
-	106, // 37: cm.server.v1.Session.tags:type_name -> cm.server.v1.Session.TagsEntry
-	69,  // 38: cm.server.v1.Session.location:type_name -> cm.server.v1.LocationFrame
-	25,  // 39: cm.server.v1.Session.attached_clients:type_name -> cm.server.v1.AttachedClient
-	68,  // 40: cm.server.v1.Session.modes:type_name -> cm.server.v1.TerminalMode
-	107, // 41: cm.server.v1.KillResponse.errors:type_name -> cm.server.v1.KillResponse.ErrorsEntry
-	108, // 42: cm.server.v1.KillResponse.surviving:type_name -> cm.server.v1.KillResponse.SurvivingEntry
-	109, // 43: cm.server.v1.KillResponse.unbound:type_name -> cm.server.v1.KillResponse.UnboundEntry
-	110, // 44: cm.server.v1.ForgetResponse.errors:type_name -> cm.server.v1.ForgetResponse.ErrorsEntry
-	111, // 45: cm.server.v1.ShelveResponse.errors:type_name -> cm.server.v1.ShelveResponse.ErrorsEntry
-	112, // 46: cm.server.v1.RestoreResponse.errors:type_name -> cm.server.v1.RestoreResponse.ErrorsEntry
-	1,   // 47: cm.server.v1.SendRequest.wait_until:type_name -> cm.server.v1.WaitState
-	15,  // 48: cm.server.v1.SendResponse.wait:type_name -> cm.server.v1.WaitResponse
-	5,   // 49: cm.server.v1.HistoryRequest.format:type_name -> cm.server.v1.HistoryFormat
-	113, // 50: cm.server.v1.GetEnvResponse.env:type_name -> cm.server.v1.GetEnvResponse.EnvEntry
-	72,  // 51: cm.server.v1.KillResponse.SurvivingEntry.value:type_name -> cm.server.v1.SurvivingProcesses
-	21,  // 52: cm.server.v1.Server.Attach:input_type -> cm.server.v1.AttachRequest
-	65,  // 53: cm.server.v1.Server.List:input_type -> cm.server.v1.ListRequest
-	70,  // 54: cm.server.v1.Server.Kill:input_type -> cm.server.v1.KillRequest
-	73,  // 55: cm.server.v1.Server.Forget:input_type -> cm.server.v1.ForgetRequest
-	75,  // 56: cm.server.v1.Server.Shelve:input_type -> cm.server.v1.ShelveRequest
-	77,  // 57: cm.server.v1.Server.Restore:input_type -> cm.server.v1.RestoreRequest
-	85,  // 58: cm.server.v1.Server.Send:input_type -> cm.server.v1.SendRequest
-	87,  // 59: cm.server.v1.Server.History:input_type -> cm.server.v1.HistoryRequest
-	89,  // 60: cm.server.v1.Server.HistoryPage:input_type -> cm.server.v1.HistoryPageRequest
-	91,  // 61: cm.server.v1.Server.GetEnv:input_type -> cm.server.v1.GetEnvRequest
-	8,   // 62: cm.server.v1.Server.Report:input_type -> cm.server.v1.ReportRequest
-	10,  // 63: cm.server.v1.Server.SetResume:input_type -> cm.server.v1.SetResumeRequest
-	12,  // 64: cm.server.v1.Server.Read:input_type -> cm.server.v1.ReadRequest
-	14,  // 65: cm.server.v1.Server.Wait:input_type -> cm.server.v1.WaitRequest
-	16,  // 66: cm.server.v1.Server.Doctor:input_type -> cm.server.v1.DoctorRequest
-	37,  // 67: cm.server.v1.Server.Signal:input_type -> cm.server.v1.SignalRequest
-	39,  // 68: cm.server.v1.Server.Tag:input_type -> cm.server.v1.TagRequest
-	41,  // 69: cm.server.v1.Server.Spaces:input_type -> cm.server.v1.SpacesRequest
-	44,  // 70: cm.server.v1.Server.CreateSpace:input_type -> cm.server.v1.CreateSpaceRequest
-	46,  // 71: cm.server.v1.Server.RemoveSpace:input_type -> cm.server.v1.RemoveSpaceRequest
-	48,  // 72: cm.server.v1.Server.Move:input_type -> cm.server.v1.MoveRequest
-	51,  // 73: cm.server.v1.Server.ListSpaceMeta:input_type -> cm.server.v1.ListSpaceMetaRequest
-	53,  // 74: cm.server.v1.Server.GetSpaceMeta:input_type -> cm.server.v1.GetSpaceMetaRequest
-	55,  // 75: cm.server.v1.Server.SetSpaceMeta:input_type -> cm.server.v1.SetSpaceMetaRequest
-	57,  // 76: cm.server.v1.Server.RemoveSpaceMeta:input_type -> cm.server.v1.RemoveSpaceMetaRequest
-	81,  // 77: cm.server.v1.Server.Bind:input_type -> cm.server.v1.BindRequest
-	83,  // 78: cm.server.v1.Server.Unbind:input_type -> cm.server.v1.UnbindRequest
-	79,  // 79: cm.server.v1.Server.Switch:input_type -> cm.server.v1.SwitchRequest
-	61,  // 80: cm.server.v1.Server.Detach:input_type -> cm.server.v1.DetachRequest
-	59,  // 81: cm.server.v1.Server.Close:input_type -> cm.server.v1.CloseRequest
-	63,  // 82: cm.server.v1.Server.UpgradeClients:input_type -> cm.server.v1.UpgradeClientsRequest
-	6,   // 83: cm.server.v1.Server.Status:input_type -> cm.server.v1.StatusRequest
-	19,  // 84: cm.server.v1.Server.Shutdown:input_type -> cm.server.v1.ShutdownRequest
-	29,  // 85: cm.server.v1.Server.Attach:output_type -> cm.server.v1.AttachResponse
-	66,  // 86: cm.server.v1.Server.List:output_type -> cm.server.v1.ListResponse
-	71,  // 87: cm.server.v1.Server.Kill:output_type -> cm.server.v1.KillResponse
-	74,  // 88: cm.server.v1.Server.Forget:output_type -> cm.server.v1.ForgetResponse
-	76,  // 89: cm.server.v1.Server.Shelve:output_type -> cm.server.v1.ShelveResponse
-	78,  // 90: cm.server.v1.Server.Restore:output_type -> cm.server.v1.RestoreResponse
-	86,  // 91: cm.server.v1.Server.Send:output_type -> cm.server.v1.SendResponse
-	88,  // 92: cm.server.v1.Server.History:output_type -> cm.server.v1.HistoryResponse
-	90,  // 93: cm.server.v1.Server.HistoryPage:output_type -> cm.server.v1.HistoryPageResponse
-	92,  // 94: cm.server.v1.Server.GetEnv:output_type -> cm.server.v1.GetEnvResponse
-	9,   // 95: cm.server.v1.Server.Report:output_type -> cm.server.v1.ReportResponse
-	11,  // 96: cm.server.v1.Server.SetResume:output_type -> cm.server.v1.SetResumeResponse
-	13,  // 97: cm.server.v1.Server.Read:output_type -> cm.server.v1.ReadResponse
-	15,  // 98: cm.server.v1.Server.Wait:output_type -> cm.server.v1.WaitResponse
-	17,  // 99: cm.server.v1.Server.Doctor:output_type -> cm.server.v1.DoctorResponse
-	38,  // 100: cm.server.v1.Server.Signal:output_type -> cm.server.v1.SignalResponse
-	40,  // 101: cm.server.v1.Server.Tag:output_type -> cm.server.v1.TagResponse
-	42,  // 102: cm.server.v1.Server.Spaces:output_type -> cm.server.v1.SpacesResponse
-	45,  // 103: cm.server.v1.Server.CreateSpace:output_type -> cm.server.v1.CreateSpaceResponse
-	47,  // 104: cm.server.v1.Server.RemoveSpace:output_type -> cm.server.v1.RemoveSpaceResponse
-	49,  // 105: cm.server.v1.Server.Move:output_type -> cm.server.v1.MoveResponse
-	52,  // 106: cm.server.v1.Server.ListSpaceMeta:output_type -> cm.server.v1.ListSpaceMetaResponse
-	54,  // 107: cm.server.v1.Server.GetSpaceMeta:output_type -> cm.server.v1.GetSpaceMetaResponse
-	56,  // 108: cm.server.v1.Server.SetSpaceMeta:output_type -> cm.server.v1.SetSpaceMetaResponse
-	58,  // 109: cm.server.v1.Server.RemoveSpaceMeta:output_type -> cm.server.v1.RemoveSpaceMetaResponse
-	82,  // 110: cm.server.v1.Server.Bind:output_type -> cm.server.v1.BindResponse
-	84,  // 111: cm.server.v1.Server.Unbind:output_type -> cm.server.v1.UnbindResponse
-	80,  // 112: cm.server.v1.Server.Switch:output_type -> cm.server.v1.SwitchResponse
-	62,  // 113: cm.server.v1.Server.Detach:output_type -> cm.server.v1.DetachResponse
-	60,  // 114: cm.server.v1.Server.Close:output_type -> cm.server.v1.CloseResponse
-	64,  // 115: cm.server.v1.Server.UpgradeClients:output_type -> cm.server.v1.UpgradeClientsResponse
-	7,   // 116: cm.server.v1.Server.Status:output_type -> cm.server.v1.StatusResponse
-	20,  // 117: cm.server.v1.Server.Shutdown:output_type -> cm.server.v1.ShutdownResponse
-	85,  // [85:118] is the sub-list for method output_type
-	52,  // [52:85] is the sub-list for method input_type
-	52,  // [52:52] is the sub-list for extension type_name
-	52,  // [52:52] is the sub-list for extension extendee
-	0,   // [0:52] is the sub-list for field type_name
+	23,  // 4: cm.server.v1.AttachRequest.open:type_name -> cm.server.v1.Open
+	27,  // 5: cm.server.v1.AttachRequest.input:type_name -> cm.server.v1.Input
+	28,  // 6: cm.server.v1.AttachRequest.resize:type_name -> cm.server.v1.Resize
+	29,  // 7: cm.server.v1.AttachRequest.detach:type_name -> cm.server.v1.Detach
+	24,  // 8: cm.server.v1.AttachRequest.terminal_graphics:type_name -> cm.server.v1.TerminalGraphics
+	22,  // 9: cm.server.v1.AttachRequest.heartbeat:type_name -> cm.server.v1.Heartbeat
+	94,  // 10: cm.server.v1.Open.client_env:type_name -> cm.server.v1.Open.ClientEnvEntry
+	95,  // 11: cm.server.v1.Open.tags:type_name -> cm.server.v1.Open.TagsEntry
+	2,   // 12: cm.server.v1.Open.if_running:type_name -> cm.server.v1.IfRunning
+	96,  // 13: cm.server.v1.Open.forwards:type_name -> cm.server.v1.Open.ForwardsEntry
+	35,  // 14: cm.server.v1.AttachResponse.opened:type_name -> cm.server.v1.Opened
+	36,  // 15: cm.server.v1.AttachResponse.output:type_name -> cm.server.v1.Output
+	37,  // 16: cm.server.v1.AttachResponse.exited:type_name -> cm.server.v1.Exited
+	34,  // 17: cm.server.v1.AttachResponse.metadata:type_name -> cm.server.v1.Metadata
+	33,  // 18: cm.server.v1.AttachResponse.detached:type_name -> cm.server.v1.Detached
+	32,  // 19: cm.server.v1.AttachResponse.query:type_name -> cm.server.v1.Query
+	31,  // 20: cm.server.v1.AttachResponse.hosting:type_name -> cm.server.v1.Hosting
+	25,  // 21: cm.server.v1.AttachResponse.images:type_name -> cm.server.v1.Images
+	97,  // 22: cm.server.v1.TagRequest.set:type_name -> cm.server.v1.TagRequest.SetEntry
+	98,  // 23: cm.server.v1.TagResponse.tags:type_name -> cm.server.v1.TagResponse.TagsEntry
+	44,  // 24: cm.server.v1.SpacesResponse.spaces:type_name -> cm.server.v1.Space
+	99,  // 25: cm.server.v1.RemoveSpaceResponse.errors:type_name -> cm.server.v1.RemoveSpaceResponse.ErrorsEntry
+	100, // 26: cm.server.v1.MoveResponse.moved:type_name -> cm.server.v1.MoveResponse.MovedEntry
+	101, // 27: cm.server.v1.MoveResponse.errors:type_name -> cm.server.v1.MoveResponse.ErrorsEntry
+	51,  // 28: cm.server.v1.ListSpaceMetaResponse.entries:type_name -> cm.server.v1.SpaceMetaEntry
+	51,  // 29: cm.server.v1.GetSpaceMetaResponse.entry:type_name -> cm.server.v1.SpaceMetaEntry
+	3,   // 30: cm.server.v1.CloseResponse.outcome:type_name -> cm.server.v1.CloseOutcome
+	102, // 31: cm.server.v1.DetachResponse.detached:type_name -> cm.server.v1.DetachResponse.DetachedEntry
+	103, // 32: cm.server.v1.DetachResponse.errors:type_name -> cm.server.v1.DetachResponse.ErrorsEntry
+	104, // 33: cm.server.v1.UpgradeClientsResponse.asked:type_name -> cm.server.v1.UpgradeClientsResponse.AskedEntry
+	105, // 34: cm.server.v1.UpgradeClientsResponse.already_current:type_name -> cm.server.v1.UpgradeClientsResponse.AlreadyCurrentEntry
+	106, // 35: cm.server.v1.UpgradeClientsResponse.errors:type_name -> cm.server.v1.UpgradeClientsResponse.ErrorsEntry
+	68,  // 36: cm.server.v1.ListResponse.sessions:type_name -> cm.server.v1.Session
+	4,   // 37: cm.server.v1.Session.state:type_name -> cm.server.v1.SessionState
+	107, // 38: cm.server.v1.Session.tags:type_name -> cm.server.v1.Session.TagsEntry
+	70,  // 39: cm.server.v1.Session.location:type_name -> cm.server.v1.LocationFrame
+	26,  // 40: cm.server.v1.Session.attached_clients:type_name -> cm.server.v1.AttachedClient
+	69,  // 41: cm.server.v1.Session.modes:type_name -> cm.server.v1.TerminalMode
+	108, // 42: cm.server.v1.KillResponse.errors:type_name -> cm.server.v1.KillResponse.ErrorsEntry
+	109, // 43: cm.server.v1.KillResponse.surviving:type_name -> cm.server.v1.KillResponse.SurvivingEntry
+	110, // 44: cm.server.v1.KillResponse.unbound:type_name -> cm.server.v1.KillResponse.UnboundEntry
+	111, // 45: cm.server.v1.ForgetResponse.errors:type_name -> cm.server.v1.ForgetResponse.ErrorsEntry
+	112, // 46: cm.server.v1.ShelveResponse.errors:type_name -> cm.server.v1.ShelveResponse.ErrorsEntry
+	113, // 47: cm.server.v1.RestoreResponse.errors:type_name -> cm.server.v1.RestoreResponse.ErrorsEntry
+	1,   // 48: cm.server.v1.SendRequest.wait_until:type_name -> cm.server.v1.WaitState
+	15,  // 49: cm.server.v1.SendResponse.wait:type_name -> cm.server.v1.WaitResponse
+	5,   // 50: cm.server.v1.HistoryRequest.format:type_name -> cm.server.v1.HistoryFormat
+	114, // 51: cm.server.v1.GetEnvResponse.env:type_name -> cm.server.v1.GetEnvResponse.EnvEntry
+	73,  // 52: cm.server.v1.KillResponse.SurvivingEntry.value:type_name -> cm.server.v1.SurvivingProcesses
+	21,  // 53: cm.server.v1.Server.Attach:input_type -> cm.server.v1.AttachRequest
+	66,  // 54: cm.server.v1.Server.List:input_type -> cm.server.v1.ListRequest
+	71,  // 55: cm.server.v1.Server.Kill:input_type -> cm.server.v1.KillRequest
+	74,  // 56: cm.server.v1.Server.Forget:input_type -> cm.server.v1.ForgetRequest
+	76,  // 57: cm.server.v1.Server.Shelve:input_type -> cm.server.v1.ShelveRequest
+	78,  // 58: cm.server.v1.Server.Restore:input_type -> cm.server.v1.RestoreRequest
+	86,  // 59: cm.server.v1.Server.Send:input_type -> cm.server.v1.SendRequest
+	88,  // 60: cm.server.v1.Server.History:input_type -> cm.server.v1.HistoryRequest
+	90,  // 61: cm.server.v1.Server.HistoryPage:input_type -> cm.server.v1.HistoryPageRequest
+	92,  // 62: cm.server.v1.Server.GetEnv:input_type -> cm.server.v1.GetEnvRequest
+	8,   // 63: cm.server.v1.Server.Report:input_type -> cm.server.v1.ReportRequest
+	10,  // 64: cm.server.v1.Server.SetResume:input_type -> cm.server.v1.SetResumeRequest
+	12,  // 65: cm.server.v1.Server.Read:input_type -> cm.server.v1.ReadRequest
+	14,  // 66: cm.server.v1.Server.Wait:input_type -> cm.server.v1.WaitRequest
+	16,  // 67: cm.server.v1.Server.Doctor:input_type -> cm.server.v1.DoctorRequest
+	38,  // 68: cm.server.v1.Server.Signal:input_type -> cm.server.v1.SignalRequest
+	40,  // 69: cm.server.v1.Server.Tag:input_type -> cm.server.v1.TagRequest
+	42,  // 70: cm.server.v1.Server.Spaces:input_type -> cm.server.v1.SpacesRequest
+	45,  // 71: cm.server.v1.Server.CreateSpace:input_type -> cm.server.v1.CreateSpaceRequest
+	47,  // 72: cm.server.v1.Server.RemoveSpace:input_type -> cm.server.v1.RemoveSpaceRequest
+	49,  // 73: cm.server.v1.Server.Move:input_type -> cm.server.v1.MoveRequest
+	52,  // 74: cm.server.v1.Server.ListSpaceMeta:input_type -> cm.server.v1.ListSpaceMetaRequest
+	54,  // 75: cm.server.v1.Server.GetSpaceMeta:input_type -> cm.server.v1.GetSpaceMetaRequest
+	56,  // 76: cm.server.v1.Server.SetSpaceMeta:input_type -> cm.server.v1.SetSpaceMetaRequest
+	58,  // 77: cm.server.v1.Server.RemoveSpaceMeta:input_type -> cm.server.v1.RemoveSpaceMetaRequest
+	82,  // 78: cm.server.v1.Server.Bind:input_type -> cm.server.v1.BindRequest
+	84,  // 79: cm.server.v1.Server.Unbind:input_type -> cm.server.v1.UnbindRequest
+	80,  // 80: cm.server.v1.Server.Switch:input_type -> cm.server.v1.SwitchRequest
+	62,  // 81: cm.server.v1.Server.Detach:input_type -> cm.server.v1.DetachRequest
+	60,  // 82: cm.server.v1.Server.Close:input_type -> cm.server.v1.CloseRequest
+	64,  // 83: cm.server.v1.Server.UpgradeClients:input_type -> cm.server.v1.UpgradeClientsRequest
+	6,   // 84: cm.server.v1.Server.Status:input_type -> cm.server.v1.StatusRequest
+	19,  // 85: cm.server.v1.Server.Shutdown:input_type -> cm.server.v1.ShutdownRequest
+	30,  // 86: cm.server.v1.Server.Attach:output_type -> cm.server.v1.AttachResponse
+	67,  // 87: cm.server.v1.Server.List:output_type -> cm.server.v1.ListResponse
+	72,  // 88: cm.server.v1.Server.Kill:output_type -> cm.server.v1.KillResponse
+	75,  // 89: cm.server.v1.Server.Forget:output_type -> cm.server.v1.ForgetResponse
+	77,  // 90: cm.server.v1.Server.Shelve:output_type -> cm.server.v1.ShelveResponse
+	79,  // 91: cm.server.v1.Server.Restore:output_type -> cm.server.v1.RestoreResponse
+	87,  // 92: cm.server.v1.Server.Send:output_type -> cm.server.v1.SendResponse
+	89,  // 93: cm.server.v1.Server.History:output_type -> cm.server.v1.HistoryResponse
+	91,  // 94: cm.server.v1.Server.HistoryPage:output_type -> cm.server.v1.HistoryPageResponse
+	93,  // 95: cm.server.v1.Server.GetEnv:output_type -> cm.server.v1.GetEnvResponse
+	9,   // 96: cm.server.v1.Server.Report:output_type -> cm.server.v1.ReportResponse
+	11,  // 97: cm.server.v1.Server.SetResume:output_type -> cm.server.v1.SetResumeResponse
+	13,  // 98: cm.server.v1.Server.Read:output_type -> cm.server.v1.ReadResponse
+	15,  // 99: cm.server.v1.Server.Wait:output_type -> cm.server.v1.WaitResponse
+	17,  // 100: cm.server.v1.Server.Doctor:output_type -> cm.server.v1.DoctorResponse
+	39,  // 101: cm.server.v1.Server.Signal:output_type -> cm.server.v1.SignalResponse
+	41,  // 102: cm.server.v1.Server.Tag:output_type -> cm.server.v1.TagResponse
+	43,  // 103: cm.server.v1.Server.Spaces:output_type -> cm.server.v1.SpacesResponse
+	46,  // 104: cm.server.v1.Server.CreateSpace:output_type -> cm.server.v1.CreateSpaceResponse
+	48,  // 105: cm.server.v1.Server.RemoveSpace:output_type -> cm.server.v1.RemoveSpaceResponse
+	50,  // 106: cm.server.v1.Server.Move:output_type -> cm.server.v1.MoveResponse
+	53,  // 107: cm.server.v1.Server.ListSpaceMeta:output_type -> cm.server.v1.ListSpaceMetaResponse
+	55,  // 108: cm.server.v1.Server.GetSpaceMeta:output_type -> cm.server.v1.GetSpaceMetaResponse
+	57,  // 109: cm.server.v1.Server.SetSpaceMeta:output_type -> cm.server.v1.SetSpaceMetaResponse
+	59,  // 110: cm.server.v1.Server.RemoveSpaceMeta:output_type -> cm.server.v1.RemoveSpaceMetaResponse
+	83,  // 111: cm.server.v1.Server.Bind:output_type -> cm.server.v1.BindResponse
+	85,  // 112: cm.server.v1.Server.Unbind:output_type -> cm.server.v1.UnbindResponse
+	81,  // 113: cm.server.v1.Server.Switch:output_type -> cm.server.v1.SwitchResponse
+	63,  // 114: cm.server.v1.Server.Detach:output_type -> cm.server.v1.DetachResponse
+	61,  // 115: cm.server.v1.Server.Close:output_type -> cm.server.v1.CloseResponse
+	65,  // 116: cm.server.v1.Server.UpgradeClients:output_type -> cm.server.v1.UpgradeClientsResponse
+	7,   // 117: cm.server.v1.Server.Status:output_type -> cm.server.v1.StatusResponse
+	20,  // 118: cm.server.v1.Server.Shutdown:output_type -> cm.server.v1.ShutdownResponse
+	86,  // [86:119] is the sub-list for method output_type
+	53,  // [53:86] is the sub-list for method input_type
+	53,  // [53:53] is the sub-list for extension type_name
+	53,  // [53:53] is the sub-list for extension extendee
+	0,   // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_cm_server_v1_server_proto_init() }
@@ -8115,9 +8188,10 @@ func file_cm_server_v1_server_proto_init() {
 		(*AttachRequest_Resize)(nil),
 		(*AttachRequest_Detach)(nil),
 		(*AttachRequest_TerminalGraphics)(nil),
+		(*AttachRequest_Heartbeat)(nil),
 	}
-	file_cm_server_v1_server_proto_msgTypes[16].OneofWrappers = []any{}
-	file_cm_server_v1_server_proto_msgTypes[23].OneofWrappers = []any{
+	file_cm_server_v1_server_proto_msgTypes[17].OneofWrappers = []any{}
+	file_cm_server_v1_server_proto_msgTypes[24].OneofWrappers = []any{
 		(*AttachResponse_Opened)(nil),
 		(*AttachResponse_Output)(nil),
 		(*AttachResponse_Exited)(nil),
@@ -8127,16 +8201,16 @@ func file_cm_server_v1_server_proto_init() {
 		(*AttachResponse_Hosting)(nil),
 		(*AttachResponse_Images)(nil),
 	}
-	file_cm_server_v1_server_proto_msgTypes[49].OneofWrappers = []any{}
-	file_cm_server_v1_server_proto_msgTypes[51].OneofWrappers = []any{}
-	file_cm_server_v1_server_proto_msgTypes[61].OneofWrappers = []any{}
+	file_cm_server_v1_server_proto_msgTypes[50].OneofWrappers = []any{}
+	file_cm_server_v1_server_proto_msgTypes[52].OneofWrappers = []any{}
+	file_cm_server_v1_server_proto_msgTypes[62].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cm_server_v1_server_proto_rawDesc), len(file_cm_server_v1_server_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   108,
+			NumMessages:   109,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

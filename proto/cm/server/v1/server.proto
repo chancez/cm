@@ -481,8 +481,13 @@ message AttachRequest {
     Resize resize = 3;
     Detach detach = 4;
     TerminalGraphics terminal_graphics = 5;
+    Heartbeat heartbeat = 6;
   }
 }
+
+// Heartbeat says the client is still there. Sent every Open.heartbeat_ms by a client that declared it,
+// whatever else it is sending. Carries nothing: arriving is the message. An older server ignores it.
+message Heartbeat {}
 
 message Open {
   // Session to attach to. Empty asks the server to allocate a unique name, which is how
@@ -738,6 +743,15 @@ message Open {
   // the attachment with it, along with its forwarded sockets and any leadership it held. A pid would not
   // do, being per machine, and clients of one server run on several.
   string client_instance = 35;
+
+  // How often this client promises a Heartbeat on the stream, in milliseconds. Zero from an older client,
+  // which the server then never times out.
+  //
+  // The server drops an attachment it has heard nothing from for several of these, which is the only way
+  // it learns of a client that died and is not coming back: client_instance needs the client to return,
+  // and a dead link's stream can stay open for hours, held by an sshd that was never told. Milliseconds
+  // rather than seconds so a test can run the timeout in a fraction of a second.
+  uint32 heartbeat_ms = 36;
 }
 
 // IfRunning is what an Open carrying a command does when its session is already running.
