@@ -12,7 +12,9 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -37,6 +39,9 @@ type Store struct {
 	// one a stale export can use to make it lie, which is what the cm_testhooks build tag exists to
 	// prevent. Nothing outside a test can reach this field.
 	IDSource func() (string, error)
+
+	// instance identifies the database file. See Instance.
+	instance string
 }
 
 // Open opens or creates the database at path and applies migrations.
@@ -61,7 +66,64 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := s.claimInstance(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// Instance identifies this database file: the same for as long as the file exists, and different for one
+// created in its place.
+//
+// What lets a client tell "this server lost my session" from "this server never had it". A session ID is
+// only unique within one database, so a server that has no record of an ID may have removed it, or may be
+// a fresh install on a host that was destroyed and recreated under the same name, which is the case that
+// prompted this: the client reconnecting to it has no other way to know.
+//
+// Empty for a database opened read-only with OpenExisting that no server has opened since this existed.
+func (s *Store) Instance() string { return s.instance }
+
+// claimInstance reads the database's instance, assigning one on first open.
+//
+// Kept in the header's application_id rather than in a table, so no migration is needed: a migration is
+// a schema version an older build refuses to open, which is a high price for four bytes. sqlite reserves
+// the field for an application to mark its files, and nothing else reads it. Thirty-one random bits are
+// enough to tell two databases apart, which is all this is ever asked.
+func (s *Store) claimInstance(ctx context.Context) error {
+	id, err := s.readInstance(ctx)
+	if err != nil {
+		return err
+	}
+	if id == 0 {
+		var b [4]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return fmt.Errorf("drawing a database instance: %w", err)
+		}
+		// Never zero, which is what marks a database without one.
+		id = int32(binary.BigEndian.Uint32(b[:])&0x7fffffff | 1)
+		// PRAGMA takes no bound parameter, and id is an integer this function made.
+		if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", id)); err != nil {
+			return fmt.Errorf("recording the database instance: %w", err)
+		}
+	}
+	s.instance = formatInstance(id)
+	return nil
+}
+
+func (s *Store) readInstance(ctx context.Context) (int32, error) {
+	var id int32
+	if err := s.db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
+		return 0, fmt.Errorf("reading the database instance: %w", err)
+	}
+	return id, nil
+}
+
+func formatInstance(id int32) string {
+	if id == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%08x", uint32(id))
 }
 
 // OpenExisting opens the database for reading without migrating it.
@@ -108,6 +170,13 @@ func OpenExisting(ctx context.Context, path string) (*Store, error) {
 				"migrate it, since a client will not",
 			path, version, len(migrations))
 	}
+	// Read and never assigned: assigning one writes the header, which is a server's to do.
+	id, err := s.readInstance(ctx)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s.instance = formatInstance(id)
 	return s, nil
 }
 

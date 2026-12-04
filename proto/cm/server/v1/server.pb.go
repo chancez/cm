@@ -498,7 +498,13 @@ type StatusResponse struct {
 	// Empty from a server predating this field, which is why every reporting build includes the
 	// "capabilities" token itself: an empty list then means "does not speak this" rather than "supports
 	// none of these". See capability.Support, whose three values exist for that distinction.
-	Capabilities  []string `protobuf:"bytes,11,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Capabilities []string `protobuf:"bytes,11,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Identifies the server's database: the same for as long as the file exists, different for one created
+	// in its place. An ID is unique only within one database, so a client refused a reconnect for an ID this
+	// server has no record of compares this with what Opened said, to tell a server that removed the session
+	// from a host whose cm state was replaced, as by recreating a VM under the same name. Empty from a server
+	// predating it.
+	StoreInstance string `protobuf:"bytes,12,opt,name=store_instance,json=storeInstance,proto3" json:"store_instance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -608,6 +614,13 @@ func (x *StatusResponse) GetCapabilities() []string {
 		return x.Capabilities
 	}
 	return nil
+}
+
+func (x *StatusResponse) GetStoreInstance() string {
+	if x != nil {
+		return x.StoreInstance
+	}
+	return ""
 }
 
 type ReportRequest struct {
@@ -3216,7 +3229,9 @@ type Opened struct {
 	Restore []byte `protobuf:"bytes,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	// Sequence number the following output stream starts at. A client tracks this so it can
 	// resume from the right place after a reconnect.
-	NextSeq       uint64 `protobuf:"varint,4,opt,name=next_seq,json=nextSeq,proto3" json:"next_seq,omitempty"`
+	NextSeq uint64 `protobuf:"varint,4,opt,name=next_seq,json=nextSeq,proto3" json:"next_seq,omitempty"`
+	// The database that issued session_id. See StatusResponse.store_instance.
+	StoreInstance string `protobuf:"bytes,6,opt,name=store_instance,json=storeInstance,proto3" json:"store_instance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3284,6 +3299,13 @@ func (x *Opened) GetNextSeq() uint64 {
 		return x.NextSeq
 	}
 	return 0
+}
+
+func (x *Opened) GetStoreInstance() string {
+	if x != nil {
+		return x.StoreInstance
+	}
+	return ""
 }
 
 type Output struct {
@@ -7322,7 +7344,7 @@ var File_cm_server_v1_server_proto protoreflect.FileDescriptor
 const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"\x19cm/server/v1/server.proto\x12\fcm.server.v1\"\x0f\n" +
-	"\rStatusRequest\"\xf5\x02\n" +
+	"\rStatusRequest\"\x9c\x03\n" +
 	"\x0eStatusResponse\x12\x10\n" +
 	"\x03pid\x18\x01 \x01(\x05R\x03pid\x12&\n" +
 	"\x0fstarted_at_unix\x18\x02 \x01(\x03R\rstartedAtUnix\x12\x18\n" +
@@ -7336,7 +7358,8 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\aclients\x18\t \x01(\x05R\aclients\x12\x1a\n" +
 	"\bterminal\x18\n" +
 	" \x01(\bR\bterminal\x12\"\n" +
-	"\fcapabilities\x18\v \x03(\tR\fcapabilities\"\xce\x01\n" +
+	"\fcapabilities\x18\v \x03(\tR\fcapabilities\x12%\n" +
+	"\x0estore_instance\x18\f \x01(\tR\rstoreInstance\"\xce\x01\n" +
 	"\rReportRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x121\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1b.cm.server.v1.ReportedStateR\x05state\x12\x16\n" +
@@ -7513,14 +7536,15 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\x10command_finished\x18\n" +
 	" \x01(\bR\x0fcommandFinished\x12%\n" +
 	"\x0ereported_state\x18\x06 \x01(\tR\rreportedState\x12'\n" +
-	"\x0freported_detail\x18\a \x01(\tR\x0ereportedDetail\"\x90\x01\n" +
+	"\x0freported_detail\x18\a \x01(\tR\x0ereportedDetail\"\xb7\x01\n" +
 	"\x06Opened\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x18\n" +
 	"\acreated\x18\x02 \x01(\bR\acreated\x12\x18\n" +
 	"\arestore\x18\x03 \x01(\fR\arestore\x12\x19\n" +
-	"\bnext_seq\x18\x04 \x01(\x04R\anextSeq\"[\n" +
+	"\bnext_seq\x18\x04 \x01(\x04R\anextSeq\x12%\n" +
+	"\x0estore_instance\x18\x06 \x01(\tR\rstoreInstance\"[\n" +
 	"\x06Output\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x10\n" +

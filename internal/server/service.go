@@ -310,10 +310,11 @@ func (s *Service) Attach(ctx context.Context, stream serverv1.Server_AttachServe
 			if err := srv.Send(&serverv1.AttachResponse{
 				Event: &serverv1.AttachResponse_Opened{
 					Opened: &serverv1.Opened{
-						Session:   sess.Label(),
-						SessionId: sess.id,
-						Created:   created,
-						NextSeq:   uint64(sess.LastSeq()),
+						Session:       sess.Label(),
+						SessionId:     sess.id,
+						Created:       created,
+						NextSeq:       uint64(sess.LastSeq()),
+						StoreInstance: s.mgr.store.Instance(),
 					},
 				},
 			}); err != nil {
@@ -411,11 +412,12 @@ func (s *Service) Attach(ctx context.Context, stream serverv1.Server_AttachServe
 	if err := srv.Send(&serverv1.AttachResponse{
 		Event: &serverv1.AttachResponse_Opened{
 			Opened: &serverv1.Opened{
-				Session:   sess.Label(),
-				SessionId: sess.id,
-				Created:   created,
-				Restore:   restore,
-				NextSeq:   uint64(startSeq),
+				Session:       sess.Label(),
+				SessionId:     sess.id,
+				Created:       created,
+				Restore:       restore,
+				NextSeq:       uint64(startSeq),
+				StoreInstance: s.mgr.store.Instance(),
 			},
 		},
 	}); err != nil {
@@ -1855,9 +1857,10 @@ func (s *Service) sendEndedSession(srv serverv1.Server_AttachServer, ended *Ende
 	if err := srv.Send(&serverv1.AttachResponse{
 		Event: &serverv1.AttachResponse_Opened{
 			Opened: &serverv1.Opened{
-				Session:   ended.Label,
-				SessionId: ended.ID,
-				NextSeq:   uint64(ended.LastSeq),
+				Session:       ended.Label,
+				SessionId:     ended.ID,
+				NextSeq:       uint64(ended.LastSeq),
+				StoreInstance: s.mgr.store.Instance(),
 			},
 		},
 	}); err != nil {

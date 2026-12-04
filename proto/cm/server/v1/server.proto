@@ -234,6 +234,13 @@ message StatusResponse {
   // "capabilities" token itself: an empty list then means "does not speak this" rather than "supports
   // none of these". See capability.Support, whose three values exist for that distinction.
   repeated string capabilities = 11;
+
+  // Identifies the server's database: the same for as long as the file exists, different for one created
+  // in its place. An ID is unique only within one database, so a client refused a reconnect for an ID this
+  // server has no record of compares this with what Opened said, to tell a server that removed the session
+  // from a host whose cm state was replaced, as by recreating a VM under the same name. Empty from a server
+  // predating it.
+  string store_instance = 12;
 }
 
 // ShutdownRequest asks the server to stop.
@@ -1039,6 +1046,8 @@ message Opened {
   // Sequence number the following output stream starts at. A client tracks this so it can
   // resume from the right place after a reconnect.
   uint64 next_seq = 4;
+  // The database that issued session_id. See StatusResponse.store_instance.
+  string store_instance = 6;
 }
 
 message Output {

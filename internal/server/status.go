@@ -38,7 +38,8 @@ func (s *Service) Status(
 		// What this build's server can do, so a client can ask before it commits to something a server
 		// might never satisfy. Status rather than a probe of its own because this is already the cheapest
 		// call: the registry and one store query.
-		Capabilities: capability.Server().Strings(),
+		Capabilities:  capability.Server().Strings(),
+		StoreInstance: s.mgr.store.Instance(),
 	}
 
 	// Live clients from the registry, since only this process knows them. The store records sessions, not
