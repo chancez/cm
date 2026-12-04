@@ -345,3 +345,14 @@ func TestStartupErrorDoesNotBlameTheVersionForEverything(t *testing.T) {
 func quoteForShell(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// The child leads a session of its own, so a master ssh forks from it is not hung up with the window that
+// ran cm. A session leader leads its process group: the banner carries the child's pid and group, which
+// would otherwise be this test's group.
+func TestDialCommandRunsTheChildInItsOwnSession(t *testing.T) {
+	_, p := fakeProxy(t, `printf 'cm-proxy 1 %s-%s\n' $(ps -o pid= -o pgid= -p $$); exec cat`)
+	pid, pgid, ok := strings.Cut(p.Version, "-")
+	if !ok || pid != pgid {
+		t.Errorf("child pid-pgid = %q, want the child leading its own group", p.Version)
+	}
+}

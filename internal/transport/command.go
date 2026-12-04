@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/containerd/ttrpc"
@@ -155,6 +156,12 @@ func dialCommand(ctx context.Context, name string, args ...string) (*commandConn
 	// A second guard on the same hazard, for anything else that might leave Wait blocked on I/O after the
 	// process is gone. Without a WaitDelay, Wait waits forever.
 	cmd.WaitDelay = reapGrace
+	// A session of its own, because ssh's ControlPersist master is forked from this child and stays in its
+	// session, which is the terminal window's when cm runs in one. Closing that window hung the master up,
+	// and with it every other window's connection through it and the local forwards it carried: measured
+	// with a master opened by `cm --remote dev list` in one window and an attachment in another, the master
+	// was gone 4s after the first window closed.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	if err := cmd.Start(); err != nil {
 		childIn.Close()
