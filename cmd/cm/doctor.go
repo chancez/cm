@@ -61,6 +61,9 @@ while to diagnose, because each fails silently rather than reporting an error.
   unreachable-server    this server's own socket path no longer refers to it, so
                         clients silently start a second server while its sessions
                         stay stranded
+  stale-login           the server or a session's shell started from a login
+                        older than a change to this user's groups, as after
+                        'usermod -aG docker' (Linux only)
 
 --clean acts on orphan-shim, stale-socket, and loose-dir-perms. An orphan is
 asked to shut down through its own socket rather than signalled, so it closes its
