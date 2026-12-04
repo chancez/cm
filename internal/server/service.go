@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -239,7 +241,12 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 		sess.noteWatched()
 	}
 
+	// Before this client reserves anything, so a size, a leadership, or a place in the attach order its
+	// previous stream held is let go, or handed on, ahead of this one taking its own.
+	s.dropSuperseded(open.ClientInstance)
+
 	tok := sess.reserveClient()
+	sess.noteClientInstance(tok, open.ClientInstance)
 	// Recorded as soon as there is a token to hang it on, so a client that fails between here and
 	// attaching is still described while it exists. Advisory and never used for a decision: an older
 	// client sends neither field, and the zero values report as unknown.
@@ -647,6 +654,11 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 			return nil
 
 		case <-att.evict:
+			if att.released.Load() {
+				// Dropped because this client came back on another stream. Nothing is sent: whatever is at
+				// the far end of this one is not the client, and a send could wait as long as TCP does.
+				return nil
+			}
 			// `cm detach` asked this client to let go, or `cm clients upgrade` asked it to come back on a
 			// newer build.
 			//
@@ -704,6 +716,27 @@ func (s *Service) Attach(ctx context.Context, srv serverv1.Server_AttachServer) 
 			// The request context is cancelled when the connection drops, which races with the receive
 			// loop failing. Either one ending this attachment is correct: the session outlives both.
 			return ctx.Err()
+		}
+	}
+}
+
+// dropSuperseded drops every attachment the client process instance names holds, in any session. See
+// Session.dropInstance.
+//
+// Every session rather than the one being opened, because a process that has moved on may have moved to
+// another session: a switch reattaches elsewhere, and one made while its old stream was already dead
+// leaves that stream behind on the session it switched from.
+func (s *Service) dropSuperseded(instance string) {
+	if instance == "" {
+		return
+	}
+	s.mgr.mu.Lock()
+	sessions := slices.Collect(maps.Values(s.mgr.sessions))
+	s.mgr.mu.Unlock()
+	for _, sess := range sessions {
+		if n := sess.dropInstance(instance); n > 0 {
+			s.mgr.log.Info("dropped attachments a returning client left behind",
+				"session", sess.id, "count", n)
 		}
 	}
 }

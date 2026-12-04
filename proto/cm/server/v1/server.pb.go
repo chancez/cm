@@ -1897,9 +1897,19 @@ type Open struct {
 	// variable no client offered at creation is not set, so a program reading it finds nothing rather than a
 	// dead socket. The server follows only a socket owned by its own user, and removes it once this client
 	// leaves, since sshd leaves the file behind. Empty from an older client.
-	Forwards      map[string]string `protobuf:"bytes,34,rep,name=forwards,proto3" json:"forwards,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Forwards map[string]string `protobuf:"bytes,34,rep,name=forwards,proto3" json:"forwards,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Names the client process, randomly and once per process, so the server can tell a client returning
+	// from one it has not yet seen leave. Empty from an older client and from any Open that is not a
+	// client's own attachment, such as the overlay creating a session.
+	//
+	// A process holds one attachment at a time, so on an Open carrying this the server drops every other
+	// attachment carrying the same value, wherever it is. Those are streams whose far end died without the
+	// server hearing it: sshd without ClientAlive keeps a dead connection's `cm server proxy` running, and
+	// the attachment with it, along with its forwarded sockets and any leadership it held. A pid would not
+	// do, being per machine, and clients of one server run on several.
+	ClientInstance string `protobuf:"bytes,35,opt,name=client_instance,json=clientInstance,proto3" json:"client_instance,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Open) Reset() {
@@ -2154,6 +2164,13 @@ func (x *Open) GetForwards() map[string]string {
 		return x.Forwards
 	}
 	return nil
+}
+
+func (x *Open) GetClientInstance() string {
+	if x != nil {
+		return x.ClientInstance
+	}
+	return ""
 }
 
 // TerminalGraphics reports what this client's terminal answered about drawing images, after Open.
@@ -7321,7 +7338,7 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"\x06resize\x18\x03 \x01(\v2\x14.cm.server.v1.ResizeH\x00R\x06resize\x12.\n" +
 	"\x06detach\x18\x04 \x01(\v2\x14.cm.server.v1.DetachH\x00R\x06detach\x12M\n" +
 	"\x11terminal_graphics\x18\x05 \x01(\v2\x1e.cm.server.v1.TerminalGraphicsH\x00R\x10terminalGraphicsB\a\n" +
-	"\x05event\"\xb7\n" +
+	"\x05event\"\xe0\n" +
 	"\n" +
 	"\x04Open\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
@@ -7362,7 +7379,8 @@ const file_cm_server_v1_server_proto_rawDesc = "" +
 	"space_from\x18\x1f \x01(\tR\tspaceFrom\x12\x1b\n" +
 	"\tssh_agent\x18  \x01(\tR\bsshAgent\x12#\n" +
 	"\rremote_client\x18! \x01(\bR\fremoteClient\x12<\n" +
-	"\bforwards\x18\" \x03(\v2 .cm.server.v1.Open.ForwardsEntryR\bforwards\x1a<\n" +
+	"\bforwards\x18\" \x03(\v2 .cm.server.v1.Open.ForwardsEntryR\bforwards\x12'\n" +
+	"\x0fclient_instance\x18# \x01(\tR\x0eclientInstance\x1a<\n" +
 	"\x0eClientEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +

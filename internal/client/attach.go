@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -379,6 +380,12 @@ type Options struct {
 	// the whole point: a memory rebuilt per stream would forget exactly what it exists to carry. Nil means one
 	// is built on the spot, which is what a test calling runSession directly gets.
 	pending *pendingQueries
+
+	// instance names this attachment's client to the server, the same on every connection it makes, so a
+	// reconnect lets the server drop whatever earlier stream it is still holding for it. See
+	// serverv1.Open.client_instance. Per Attach rather than per process, since two Attach calls are two
+	// clients; empty for a test calling runSession directly, which then drops nothing.
+	instance string
 }
 
 // outstandingQueries returns questions to re-offer, consuming them.
@@ -606,6 +613,7 @@ func Attach(ctx context.Context, tty *TTY, opts Options) (Result, error) {
 	if opts.pending == nil {
 		opts.pending = &pendingQueries{}
 	}
+	opts.instance = rand.Text()
 
 	notice := opts.notice
 	if notice == nil {
@@ -1056,6 +1064,7 @@ func runSession(
 	open.XPixel = uint32(xpixel)
 	open.YPixel = uint32(ypixel)
 	open.ResumeFromSeq = *resumeFrom
+	open.ClientInstance = opts.instance
 	if err := stream.Send(&serverv1.AttachRequest{
 		Event: &serverv1.AttachRequest_Open{Open: open},
 	}); err != nil {

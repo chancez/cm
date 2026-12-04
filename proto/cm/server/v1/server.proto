@@ -727,6 +727,17 @@ message Open {
   // dead socket. The server follows only a socket owned by its own user, and removes it once this client
   // leaves, since sshd leaves the file behind. Empty from an older client.
   map<string, string> forwards = 34;
+
+  // Names the client process, randomly and once per process, so the server can tell a client returning
+  // from one it has not yet seen leave. Empty from an older client and from any Open that is not a
+  // client's own attachment, such as the overlay creating a session.
+  //
+  // A process holds one attachment at a time, so on an Open carrying this the server drops every other
+  // attachment carrying the same value, wherever it is. Those are streams whose far end died without the
+  // server hearing it: sshd without ClientAlive keeps a dead connection's `cm server proxy` running, and
+  // the attachment with it, along with its forwarded sockets and any leadership it held. A pid would not
+  // do, being per machine, and clients of one server run on several.
+  string client_instance = 35;
 }
 
 // IfRunning is what an Open carrying a command does when its session is already running.

@@ -91,11 +91,12 @@ func TestOptionsOpenCarriesEveryField(t *testing.T) {
 func TestOptionsOpenSetsEveryWireField(t *testing.T) {
 	// Fields only the caller can supply, so Open leaves them zero on purpose.
 	skip := map[string]string{
-		"Rows":          "from the terminal, or a convention when there is none",
-		"Cols":          "from the terminal, or a convention when there is none",
-		"XPixel":        "from the terminal, alongside Rows and Cols",
-		"YPixel":        "from the terminal, alongside Rows and Cols",
-		"ResumeFromSeq": "only a reconnecting client knows where it left off",
+		"Rows":           "from the terminal, or a convention when there is none",
+		"Cols":           "from the terminal, or a convention when there is none",
+		"XPixel":         "from the terminal, alongside Rows and Cols",
+		"YPixel":         "from the terminal, alongside Rows and Cols",
+		"ResumeFromSeq":  "only a reconnecting client knows where it left off",
+		"ClientInstance": "set by runSession, so only the attach loop's own Opens carry it: the overlay creating a session must not drop the attachment it runs in",
 		// Set per call site rather than from Options: `cm run` always captures so its output outlives
 		// the command, while an interactive attach never should.
 		"CaptureOutput": "decided by the command, not by the attachment",

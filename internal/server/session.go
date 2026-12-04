@@ -326,6 +326,9 @@ type Session struct {
 	// evicts holds each attachment's eviction channel, so `cm detach` can reach a client that is
 	// blocked waiting for output. Keyed by the same token as clientSizes, and removed by detach.
 	evicts map[*attachToken]chan struct{}
+	// attachments holds each live attachment by its token, so one can be dropped by something other than
+	// its own stream: see dropInstance. Added with the attachment and removed by detach.
+	attachments map[*attachToken]attachment
 	// upgrading marks the evictions that are upgrade requests rather than plain detaches, so the
 	// streaming loop knows which kind of Detached to send.
 	//
@@ -548,6 +551,11 @@ type clientSize struct {
 	pid     int32
 	// configPath is the config file the client resolved, for `cm doctor`. Empty from an older client.
 	configPath string
+	// instance names the client process, and unlike version and pid it decides something: an attachment
+	// whose instance arrives on another Open is one the process has left, whether or not its stream has
+	// said so. See dropInstance. Empty from an older client and for an Open that is not a client's own
+	// attachment.
+	instance string
 	// sockets are what the client offers the session's links, by variable, as paths on this machine: its
 	// agent under SSH_AUTH_SOCK. See syncLinks.
 	sockets map[string]string
@@ -2871,6 +2879,13 @@ type attachment struct {
 	// terminal, and each would answer, which is the duplicate-reply bug again; it would also write into
 	// the session's scrollback a question the shell never asked.
 	queries chan []byte
+	// released is set by the first detach of this attachment, which is the only one that does anything.
+	//
+	// Two can happen: the attach loop's own on the way out, and dropInstance's when the client returned on
+	// another stream. The second exists because the first may never come: a loop blocked sending to a
+	// stream whose far end died waits for the connection to fail, which takes as long as TCP does. The
+	// loop reads this when woken by evict, to leave without sending a Detached to a client that is gone.
+	released *atomic.Bool
 }
 
 // reserveClient registers a client for sizing before it has attached, returning its token.
@@ -3154,14 +3169,20 @@ func (s *Session) newAttachmentLocked(from seq.Log, restore []byte, tok *attachT
 	}
 	s.queries[token] = queries
 
-	return attachment{
-		token:   token,
-		reader:  s.recent.Subscribe(from),
-		restore: restore,
-		first:   s.clients.Add(1) == 1,
-		evict:   evict,
-		queries: queries,
+	att := attachment{
+		token:    token,
+		reader:   s.recent.Subscribe(from),
+		restore:  restore,
+		first:    s.clients.Add(1) == 1,
+		evict:    evict,
+		queries:  queries,
+		released: new(atomic.Bool),
 	}
+	if s.attachments == nil {
+		s.attachments = make(map[*attachToken]attachment)
+	}
+	s.attachments[token] = att
+	return att
 }
 
 // markReadOnly records that an attachment is a follower, so it is not mistaken for a client that
@@ -3478,6 +3499,74 @@ func (s *Session) EvictClientPID(pid int32) (asked, remaining int) {
 	return asked, remaining
 }
 
+// noteClientInstance records which client process holds this attachment. See clientSize.instance.
+func (s *Session) noteClientInstance(tok *attachToken, instance string) {
+	if tok == nil || instance == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cs := s.clientSizes[tok]; cs != nil {
+		cs.instance = instance
+	}
+}
+
+// dropInstance ends every attachment the named client process holds here, and reports how many.
+//
+// Called when that process opens another. A process holds one attachment at a time, so any other carrying
+// its instance is a stream whose far end died without this server hearing: sshd without ClientAlive keeps
+// a dead connection's `cm server proxy` running, and with it the stream, the client count, the forwarded
+// sockets that are removed only on detach, and any leadership. Observed after a laptop slept for 1h13m: four
+// attachments for one client, all listed as attached, and a forwarded socket file in /tmp for each.
+func (s *Session) dropInstance(instance string) int {
+	if instance == "" {
+		return 0
+	}
+	s.mu.Lock()
+	var found []attachment
+	for tok, att := range s.attachments {
+		if cs := s.clientSizes[tok]; cs != nil && cs.instance == instance {
+			found = append(found, att)
+		}
+	}
+	s.mu.Unlock()
+
+	for _, att := range found {
+		s.dropAttachment(att)
+	}
+	return len(found)
+}
+
+// dropAttachment ends an attachment whose client is gone, from outside its stream.
+//
+// Detached here rather than left to the attachment's own loop, which may be blocked sending to that stream
+// until the connection fails, which takes as long as TCP does. The loop is woken all the same, and leaves
+// without a word on finding the attachment released. A no-op for one already detached.
+func (s *Session) dropAttachment(att attachment) {
+	s.mu.Lock()
+	var pid int32
+	if cs := s.clientSizes[att.token]; cs != nil {
+		pid = cs.pid
+	}
+	s.mu.Unlock()
+	// The client did not leave on purpose, so if it returns it keeps its place in the attach order, as it
+	// would after a stream that ended the ordinary way.
+	s.rememberOrder(pid, att.token)
+	if s.detach(att) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		s.ReportFocus(ctx, false)
+		cancel()
+	}
+	// After the detach, which took the channel out of evicts, so nothing else can close it now.
+	s.mu.Lock()
+	select {
+	case <-att.evict:
+	default:
+		close(att.evict)
+	}
+	s.mu.Unlock()
+}
+
 // UpgradeClients asks attached clients to re-exec and come back, returning how many were asked and how
 // many were left alone for already running current.
 //
@@ -3620,6 +3709,9 @@ func (s *Session) switchTarget(tok *attachToken) string {
 
 // detach releases a subscriber, reporting whether it was the last one.
 func (s *Session) detach(a attachment) (last bool) {
+	if a.released != nil && !a.released.CompareAndSwap(false, true) {
+		return false
+	}
 	a.reader.Close()
 	if a.token != nil {
 		// Dropped here rather than in EvictClients, so the channel outlives the eviction it carries: the
@@ -3627,6 +3719,7 @@ func (s *Session) detach(a attachment) (last bool) {
 		// leave a client blocked on a channel nothing holds.
 		s.mu.Lock()
 		delete(s.evicts, a.token)
+		delete(s.attachments, a.token)
 		delete(s.queries, a.token)
 		// Dropped with the channel it describes. Left behind, an entry would accumulate for the life of
 		// the session, and since tokens are pointers a later one could reuse the address and be treated

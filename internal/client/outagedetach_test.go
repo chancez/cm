@@ -339,3 +339,50 @@ func TestAConnectionMadeDuringAnOutageOutlivesTheDial(t *testing.T) {
 		t.Fatal("Attach() did not return after the detach key was pressed")
 	}
 }
+
+// Every connection an attachment makes names the same client, which is what lets the server drop a stream
+// the client left behind when it reconnects. See serverv1.Open.client_instance.
+func TestAReconnectNamesTheSameClient(t *testing.T) {
+	dir, err := os.MkdirTemp("", "cmc")
+	if err != nil {
+		t.Fatalf("MkdirTemp() error = %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
+
+	var svc stubService
+	svc.handle = func(n int, srv serverv1.Server_AttachServer) error {
+		if err := sendOpened(srv, "t", 0); err != nil {
+			return err
+		}
+		if n == 1 {
+			return nil
+		}
+		for {
+			if _, err := srv.Recv(); err != nil {
+				return err
+			}
+		}
+	}
+	serveStubOn(t, socket, &svc)
+
+	tty, _, opts := outageAttachOpts(t, socket)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Attach(ctx, tty, opts)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	waitFor(t, 5*time.Second, func() bool { return svc.connections() >= 2 })
+
+	svc.mu.Lock()
+	got := [2]string{svc.opens[0].GetClientInstance(), svc.opens[1].GetClientInstance()}
+	svc.mu.Unlock()
+	if got[0] == "" || got[0] != got[1] {
+		t.Errorf("client_instance on each Open = %q, want one non-empty value on both", got)
+	}
+}
