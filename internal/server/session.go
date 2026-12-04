@@ -364,12 +364,10 @@ type Session struct {
 	clock func() time.Time
 	// leader is the attachment that last sent real typing, under ResizeLeader.
 	leader *attachToken
-	// agentLink, agentTarget, and agentSynced are this session's agent socket and where it was last
-	// pointed. See syncAgent. agentMu serializes repointing it, outside mu since it is filesystem work.
-	agentLink   string
-	agentTarget string
-	agentSynced bool
-	agentMu     sync.Mutex
+	// links are this session's forwarded sockets by the variable that names each, SSH_AUTH_SOCK for its
+	// agent. See syncLinks. linksMu serializes repointing them, outside mu since it is filesystem work.
+	links   map[string]*socketLink
+	linksMu sync.Mutex
 	// attachOrder increases with each attach.
 	attachOrder uint64
 	// watched records that a client attached in order to display the session, as opposed to one that
@@ -548,9 +546,9 @@ type clientSize struct {
 	pid     int32
 	// configPath is the config file the client resolved, for `cm doctor`. Empty from an older client.
 	configPath string
-	// sshAgent is the agent socket the client offers, a path on this machine. Empty for none. See
-	// syncAgent.
-	sshAgent string
+	// sockets are what the client offers the session's links, by variable, as paths on this machine: its
+	// agent under SSH_AUTH_SOCK. See syncLinks.
+	sockets map[string]string
 	// capabilities is what the client reported it can do, also for reporting only.
 	//
 	// The zero Set for a client that sent none, which answers capability.Unknown to everything rather
@@ -2649,7 +2647,7 @@ func (s *Session) noteClientInput(tok *attachToken) {
 	}
 	s.mu.Unlock()
 	// Typing is what moves the agent, as it is what names the window someone is using.
-	s.syncAgent()
+	s.syncLinks()
 }
 
 // AttachedClients describes the clients attached right now.
@@ -2917,7 +2915,7 @@ func (s *Session) releaseClient(tok *attachToken) {
 		s.leader = nil
 	}
 	s.mu.Unlock()
-	s.syncAgent()
+	s.syncLinks()
 }
 
 // attach registers a subscriber and returns it along with the sequence number its stream
@@ -3652,7 +3650,7 @@ func (s *Session) detach(a attachment) (last bool) {
 			}
 		}
 		// Its agent goes with it, since the socket sshd made for its connection is about to.
-		s.syncAgent()
+		s.syncLinks()
 	}
 	return s.clients.Add(-1) == 0
 }

@@ -72,8 +72,8 @@ func agentSession(t *testing.T) (mgr *Manager, sess *Session, link string, tick 
 		t.Fatal("session not adopted")
 	}
 
+	link = sess.linkPath(sshagent.EnvVar)
 	sess.mu.Lock()
-	link = sess.agentLink
 	now := time.Unix(1_700_000_000, 0)
 	sess.clock = func() time.Time { return now }
 	sess.mu.Unlock()

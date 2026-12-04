@@ -2,9 +2,20 @@ package server
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/chancez/cm/internal/sshagent"
 )
+
+// socketLink is a socket path a session is given that never changes, and where it was last pointed. The
+// session's agent is one, under SSH_AUTH_SOCK. See internal/sshagent.
+type socketLink struct {
+	path   string
+	target string
+	// synced is that target is where path is known to lead. False until the first sync for a link whose
+	// target is unknown, which is an adopted session's.
+	synced bool
+}
 
 // setAgentLink gives the session its agent socket. Empty leaves it without one, which is what a test
 // session and a runtime directory too deep for a socket path both get.
@@ -12,11 +23,31 @@ import (
 // knownTarget is where the link already leads when the caller just pointed it, so the first sync does not
 // rewrite it; empty means unknown, and the first sync writes whatever it decides.
 func (s *Session) setAgentLink(link, knownTarget string) {
+	s.setLink(sshagent.EnvVar, link, knownTarget)
+}
+
+// setLink gives the session a socket link under the variable env, as setAgentLink does for its agent.
+func (s *Session) setLink(env, link, knownTarget string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.agentLink = link
-	s.agentTarget = knownTarget
-	s.agentSynced = knownTarget != ""
+	if link == "" {
+		delete(s.links, env)
+		return
+	}
+	if s.links == nil {
+		s.links = make(map[string]*socketLink, 1)
+	}
+	s.links[env] = &socketLink{path: link, target: knownTarget, synced: knownTarget != ""}
+}
+
+// linkPath is where the session's link under env is, empty when it has none.
+func (s *Session) linkPath(env string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.links[env]; l != nil {
+		return l.path
+	}
+	return ""
 }
 
 // noteClientAgent records the agent socket a client offers and repoints the session's link if that
@@ -28,23 +59,29 @@ func (s *Session) noteClientAgent(tok *attachToken, agent string) {
 	}
 	s.mu.Lock()
 	if cs := s.clientSizes[tok]; cs != nil {
-		cs.sshAgent = agent
+		if agent == "" {
+			delete(cs.sockets, sshagent.EnvVar)
+		} else {
+			if cs.sockets == nil {
+				cs.sockets = make(map[string]string, 1)
+			}
+			cs.sockets[sshagent.EnvVar] = agent
+		}
 	}
 	s.mu.Unlock()
-	s.syncAgent()
+	s.syncLinks()
 }
 
-// agentTargetLocked decides which agent the session's link should lead to: the agent of the client that
-// typed most recently, or when nobody has typed, of the one that attached most recently. Empty when that
-// client offers none.
+// driverLocked is the client whose sockets the session's links lead to: the one that typed most recently,
+// or when nobody has typed, the one that attached most recently. Nil when only followers are attached.
 //
-// The driver's agent or nothing, rather than falling through to another client's when the driver has
+// The driver's sockets or nothing, rather than falling through to another client's when the driver has
 // none. Falling through would send a `git push` typed on one laptop to the other laptop's agent for
 // approval, where nobody is looking. A driver without forwarding gets an error it can see instead.
 //
 // Reservations count, so the creating client's agent is chosen before its attach completes, which is
 // around when the session's shell first prompts. Callers must hold mu.
-func (s *Session) agentTargetLocked() string {
+func (s *Session) driverLocked() *clientSize {
 	var best *clientSize
 	for _, cs := range s.clientSizes {
 		if cs.readOnly {
@@ -55,50 +92,63 @@ func (s *Session) agentTargetLocked() string {
 			best = cs
 		}
 	}
-	if best == nil {
-		return ""
-	}
-	return best.sshAgent
+	return best
 }
 
-// syncAgent points the session's agent link at the agent agentTargetLocked chooses, if that has changed.
+// syncLinks points each of the session's links at the socket driverLocked's client offers under its
+// variable, where that has changed.
 //
-// Called after anything that can change the choice: a client offering an agent, typing, and a client
+// Called after anything that can change the choice: a client offering a socket, typing, and a client
 // leaving. Cheap when nothing changed, which is nearly every keystroke.
 //
 // Nothing once the session has ended. Its clients are leaving, and a revive under the same ID can be
-// creating a new session over this one, whose link a late detach here would otherwise remove.
-func (s *Session) syncAgent() {
-	s.agentMu.Lock()
-	defer s.agentMu.Unlock()
+// creating a new session over this one, whose links a late detach here would otherwise remove.
+func (s *Session) syncLinks() {
+	s.linksMu.Lock()
+	defer s.linksMu.Unlock()
 
-	s.mu.Lock()
-	link, ended := s.agentLink, s.ended
-	target := s.agentTargetLocked()
-	current := s.agentSynced && target == s.agentTarget
-	s.mu.Unlock()
-	if link == "" || ended || current {
-		return
+	type change struct {
+		env, path, target string
 	}
+	var changes []change
+	s.mu.Lock()
+	if !s.ended {
+		driver := s.driverLocked()
+		for _, env := range slices.Sorted(maps.Keys(s.links)) {
+			l := s.links[env]
+			var target string
+			if driver != nil {
+				target = driver.sockets[env]
+			}
+			if !l.synced || l.target != target {
+				changes = append(changes, change{env, l.path, target})
+			}
+		}
+	}
+	s.mu.Unlock()
 
-	if err := sshagent.Point(link, target); err != nil {
-		// Left unsynced, so the next keystroke tries again.
-		s.log.Warn("pointing the session's agent socket failed", "link", link, "target", target, "error", err)
-		return
+	for _, c := range changes {
+		if err := sshagent.Point(c.path, c.target); err != nil {
+			// Left unsynced, so the next keystroke tries again.
+			s.log.Warn("pointing a session socket failed", "variable", c.env, "link", c.path,
+				"target", c.target, "error", err)
+			continue
+		}
+		s.log.Debug("session socket repointed", "variable", c.env, "link", c.path, "target", c.target)
+		s.mu.Lock()
+		// The same link, unless something replaced it while this one was being written.
+		if l := s.links[c.env]; l != nil && l.path == c.path {
+			l.target, l.synced = c.target, true
+		}
+		s.mu.Unlock()
 	}
-	s.log.Debug("session agent socket repointed", "link", link, "target", target)
-	s.mu.Lock()
-	s.agentTarget, s.agentSynced = target, true
-	s.mu.Unlock()
 }
 
 // agentEnv is what a client on another machine records for `cm get-env`: its own variables with
 // SSH_AUTH_SOCK naming this session's link, the one agent path on this machine that leads to that client's
 // agent and keeps doing so as the session changes hands. Unchanged when the session has no link.
 func (s *Session) agentEnv(env map[string]string) map[string]string {
-	s.mu.Lock()
-	link := s.agentLink
-	s.mu.Unlock()
+	link := s.linkPath(sshagent.EnvVar)
 	if link == "" {
 		return env
 	}
