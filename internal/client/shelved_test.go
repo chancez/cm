@@ -2,6 +2,8 @@ package client
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,4 +85,79 @@ func find(t *testing.T, screen, text string) (row, col int) {
 // click is a left-button press at a 1-based cell, as a terminal reports it in SGR mode.
 func click(row, col int) []byte {
 	return fmt.Appendf(nil, "\x1b[<0;%d;%dM", col, row)
+}
+
+// The notice for a session its server has no record of offers a new session under the window's name, by key
+// and by click, and draws over what the window shows rather than clearing it.
+func TestGoneNoticeOffersANewSession(t *testing.T) {
+	n := &shelvedNotice{session: "work", gone: true, startAs: "work", keepScreen: true}
+	term, err := vt.New(24, 80, vt.Callbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	if err := term.Write([]byte("$ make\r\nLAST-OUTPUT\r\n" + n.paint(24, 80))); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := term.Plain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := string(plain)
+	if lines := strings.Split(screen, "\n"); lines[1] != "LAST-OUTPUT" {
+		t.Errorf("second row = %q, want the session's last screen left under the box\nscreen:\n%s", lines[1], screen)
+	}
+	find(t, screen, "work is gone")
+	find(t, screen, "New session starts work again.")
+
+	row, col := find(t, screen, "[ New session  n ]")
+	got := []shelvedChoice{}
+	for _, p := range [][]byte{[]byte("n"), []byte("N"), []byte("d"), click(row, col+3)} {
+		c, ok := n.feed(p, nil)
+		if !ok {
+			t.Fatalf("feed(%q) chose nothing", p)
+		}
+		got = append(got, c)
+	}
+	if want := []shelvedChoice{shelvedStart, shelvedStart, shelvedDetach, shelvedStart}; !slices.Equal(got, want) {
+		t.Errorf("choices for n, N, d, a click on New = %v, want %v", got, want)
+	}
+	if c, ok := n.feed([]byte("r"), nil); ok {
+		t.Errorf("r on a gone notice = %v, want nothing: there is nothing to restore", c)
+	}
+}
+
+// With no name to start, as for a follower or a session that never had one, the gone notice offers only a
+// detach, and says why a refusal happened when there was one.
+func TestGoneNoticeWithNothingToStart(t *testing.T) {
+	n := &shelvedNotice{session: "@mnd59ns4", gone: true, reason: "directory /x does not exist"}
+	screen := paintedScreen(t, n, 24, 80)
+	find(t, screen, "@mnd59ns4 is gone")
+	find(t, screen, "directory /x does not exist")
+	if strings.Contains(screen, "New session") {
+		t.Errorf("screen offers a new session with nothing to start:\n%s", screen)
+	}
+	if c, ok := n.feed([]byte("n"), nil); ok {
+		t.Errorf("n = %v, want nothing", c)
+	}
+	if c, ok := n.feed([]byte("\r"), nil); !ok || c != shelvedDetach {
+		t.Errorf("enter = %v, %v; want detach, the only button", c, ok)
+	}
+}
+
+// A note wider than the box is wrapped at spaces, and a word wider than a line is split.
+func TestWrapWords(t *testing.T) {
+	got := [][]string{
+		wrapWords("directory /a/b does not exist", 15),
+		wrapWords("averyveryverylongword x", 10),
+		wrapWords("", 10),
+	}
+	want := [][]string{
+		{"directory /a/b", "does not exist"},
+		{"averyveryv", "erylongwor", "d x"},
+		{""},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wrapWords = %q, want %q", got, want)
+	}
 }

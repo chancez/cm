@@ -26,6 +26,9 @@ const (
 	shelvedRunning
 	// shelvedGone means the session no longer exists, forgotten or killed while this client waited.
 	shelvedGone
+	// shelvedStart is the New session button on the notice for a session the server has no record of:
+	// start a session under the window's name in its place.
+	shelvedStart
 )
 
 // shelvedPoll is how often a client on the shelved notice asks whether the session is running again.
@@ -52,12 +55,27 @@ const (
 // It owns the whole screen, unlike the overlay, which paints a block of rows over a session that is still
 // drawing: nothing is attached, so nothing else writes, and the screen under it is a snapshot from the
 // persisted log rather than a live one.
+//
+// The same notice, with gone set, is what a client shows once its server has no record of the session at
+// all, the other way a window can be left with nothing attached and a person in front of it.
 type shelvedNotice struct {
 	// session is what the box calls the session.
 	session string
 	// readOnly drops the Restore button, since a read-only client does not start processes: a read-only
 	// attach to a shelved session is refused for the same reason. It still goes back when the session runs.
 	readOnly bool
+	// gone makes this the notice for a session its server has no record of, rather than a shelved one.
+	// There is nothing to restore, so its first button starts a new session under startAs, and nothing on
+	// the server to read a last screen from, so the box is drawn over what the window already shows.
+	gone bool
+	// startAs is the name a gone notice's New session button starts. Empty drops the button.
+	startAs string
+	// reason is why the last attempt to start one failed, for a gone notice to say. Empty before any.
+	reason string
+	// keepScreen leaves the window's contents under the box rather than clearing them. Set for a gone
+	// notice, whose window still shows the session's last screen, and dropped at the first resize, which
+	// leaves the terminal's reflow of that screen and of the box drawn over it.
+	keepScreen bool
 	// lines is the session's last screen as text, top line first.
 	lines []string
 	// focus is the button enter presses, an index into buttons.
@@ -75,18 +93,40 @@ type shelvedHit struct {
 	choice        shelvedChoice
 }
 
-// shelvedButton is a button's label and what pressing it chooses.
+// shelvedButton is a button's label, the key that presses it, and what pressing it chooses.
 type shelvedButton struct {
 	label  string
+	key    byte
 	choice shelvedChoice
 }
 
 func (n *shelvedNotice) buttons() []shelvedButton {
-	detach := shelvedButton{label: "[ Detach  d ]", choice: shelvedDetach}
-	if n.readOnly {
+	detach := shelvedButton{label: "[ Detach  d ]", key: 'd', choice: shelvedDetach}
+	switch {
+	case n.gone && n.startAs != "":
+		return []shelvedButton{{label: "[ New session  n ]", key: 'n', choice: shelvedStart}, detach}
+	case n.gone, n.readOnly:
 		return []shelvedButton{detach}
 	}
-	return []shelvedButton{{label: "[ Restore  r ]", choice: shelvedRestore}, detach}
+	return []shelvedButton{{label: "[ Restore  r ]", key: 'r', choice: shelvedRestore}, detach}
+}
+
+// text is the box's title and the lines under it.
+func (n *shelvedNotice) text() (string, []string) {
+	if !n.gone {
+		if n.readOnly {
+			return n.session + " is shelved", []string{"Its processes have ended."}
+		}
+		return n.session + " is shelved", []string{"Its processes have ended. Restore starts them again."}
+	}
+	notes := []string{"Its server has no record of it."}
+	if n.reason != "" {
+		notes = []string{"Starting it again failed:", n.reason}
+	}
+	if n.startAs != "" {
+		notes = append(notes, "New session starts "+n.startAs+" again.")
+	}
+	return n.session + " is gone", notes
 }
 
 // paint returns the bytes that draw the notice on a terminal of this size.
@@ -97,34 +137,43 @@ func (n *shelvedNotice) buttons() []shelvedButton {
 // overlay gives.
 func (n *shelvedNotice) paint(rows, cols int) string {
 	var b strings.Builder
-	b.WriteString("\x1b[?25l" + shelvedMouseOn + "\x1b[0m\x1b[H\x1b[2J")
+	b.WriteString("\x1b[?25l" + shelvedMouseOn + "\x1b[0m")
+	if !n.keepScreen {
+		b.WriteString("\x1b[H\x1b[2J")
+	}
 	if rows <= 0 || cols <= 1 {
 		return b.String()
 	}
 	width := cols - 1
 	for i, line := range n.lines {
-		if i >= rows {
+		if i >= rows || n.keepScreen {
 			break
 		}
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2m%s\x1b[0m", i+1, clip(line, width))
 	}
 
-	title := n.session + " is shelved"
-	note := "Its processes have ended. Restore starts them again."
-	if n.readOnly {
-		note = "Its processes have ended."
+	title, notes := n.text()
+	// Wrapped rather than clipped, since a reason from the server names a path and is often wider than the
+	// window, and its end is the part that says what went wrong.
+	var wrapped []string
+	for _, note := range notes {
+		wrapped = append(wrapped, wrapWords(note, max(width-4, 10))...)
 	}
+	notes = wrapped
 	buttons := n.buttons()
 	labels := make([]string, len(buttons))
 	for i, btn := range buttons {
 		labels[i] = btn.label
 	}
 	buttonRow := strings.Join(labels, "  ")
-	inner := max(len([]rune(title)), len(note), len(buttonRow))
+	inner := max(len([]rune(title)), len(buttonRow))
+	for _, note := range notes {
+		inner = max(inner, len([]rune(note)))
+	}
 	boxWidth := min(inner+4, width)
 	left := max((cols-boxWidth)/2, 0) + 1
-	// Blank, title, note, blank, buttons, blank.
-	const boxRows = 6
+	// Blank, title, the notes, blank, buttons, blank.
+	boxRows := len(notes) + 5
 	top := max((rows-boxRows)/2, 0) + 1
 	text := func(row int, style Style, s string) {
 		if row > rows {
@@ -134,15 +183,18 @@ func (n *shelvedNotice) paint(rows, cols int) string {
 	}
 	text(top, n.bodyStyle, "")
 	text(top+1, n.barStyle, title)
-	text(top+2, n.bodyStyle, note)
-	text(top+3, n.bodyStyle, "")
-	text(top+4, n.bodyStyle, "")
-	text(top+5, n.bodyStyle, "")
+	for i, note := range notes {
+		text(top+2+i, n.bodyStyle, note)
+	}
+	buttonsAt := top + 3 + len(notes)
+	text(buttonsAt-1, n.bodyStyle, "")
+	text(buttonsAt, n.bodyStyle, "")
+	text(buttonsAt+1, n.bodyStyle, "")
 
 	// The buttons over the blank row painted for them, centred in the box, each in its own style: the
 	// focused one in the bar's, which is the strongest contrast, and the other as a selected row.
 	n.hits = n.hits[:0]
-	if row := top + 4; row <= rows {
+	if row := buttonsAt; row <= rows {
 		col := left + max((boxWidth-len(buttonRow))/2, 0)
 		for i, btn := range buttons {
 			style := n.selectedStyle
@@ -159,23 +211,56 @@ func (n *shelvedNotice) paint(rows, cols int) string {
 	return b.String()
 }
 
+// wrapWords breaks s into lines of at most width runes, at spaces where it can and mid-word where a word is
+// longer than a line.
+func wrapWords(s string, width int) []string {
+	var lines []string
+	line := []rune{}
+	for _, word := range strings.Fields(s) {
+		w := []rune(word)
+		if len(line) > 0 && len(line)+1+len(w) > width {
+			lines = append(lines, string(line))
+			line = line[:0]
+		}
+		for len(w) > width {
+			if len(line) > 0 {
+				lines = append(lines, string(line))
+				line = line[:0]
+			}
+			lines = append(lines, string(w[:width]))
+			w = w[width:]
+		}
+		if len(line) > 0 {
+			line = append(line, ' ')
+		}
+		line = append(line, w...)
+	}
+	if len(line) > 0 || len(lines) == 0 {
+		lines = append(lines, string(line))
+	}
+	return lines
+}
+
 // feed reads keystrokes and clicks, and reports what was chosen.
 //
-// r restores and d detaches, as the buttons say, and so does the detach key, q, and ctrl-c, which here has
-// nothing to interrupt. Tab and the arrows move the focus and enter presses the focused button. A click
-// presses the button under it. Anything else is ignored: nothing is attached for it to go to.
+// Each button's key presses it, r restoring or n starting a session and d detaching, as the labels say. The
+// detach key, q, and ctrl-c, which here has nothing to interrupt, detach too. Tab and the arrows move the
+// focus and enter presses the focused button. A click presses the button under it. Anything else is
+// ignored: nothing is attached for it to go to.
 func (n *shelvedNotice) feed(p []byte, detach keySet) (shelvedChoice, bool) {
 	if i, _, _ := detach.find(p); i >= 0 {
 		return shelvedDetach, true
 	}
 	buttons := n.buttons()
 	for i := 0; i < len(p); i++ {
-		switch c := p[i]; c {
-		case 'r', 'R':
-			if !n.readOnly {
-				return shelvedRestore, true
+		c := p[i]
+		for _, btn := range buttons {
+			if c == btn.key || c == btn.key-'a'+'A' {
+				return btn.choice, true
 			}
-		case 'd', 'D', 'q', 'Q', 0x03:
+		}
+		switch c {
+		case 'q', 'Q', 0x03:
 			return shelvedDetach, true
 		case '\t', 'h', 'l':
 			n.focus = (n.focus + 1) % len(buttons)
@@ -256,6 +341,9 @@ const shelvedLeave = shelvedMouseOff + "\x1b[0m\x1b[H\x1b[2J\x1b[?25h"
 // Its own connection, separate from the attach stream the server has closed, used to read the last screen
 // and to ask whether the session is running. A server that cannot be reached leaves the notice as it is and
 // is tried again at the next poll, as an outage is.
+//
+// A gone notice makes neither call, since the server has no record to read or to ask about, and waits for
+// the user alone.
 func waitShelved(
 	ctx context.Context, tty *TTY, opts *Options, n *shelvedNotice, id string,
 	in *terminalInput, winch <-chan os.Signal, detach keySet,
@@ -283,16 +371,23 @@ func waitShelved(
 		}
 		n.lines = strings.Split(strings.TrimRight(string(resp.Data), "\n"), "\n")
 	}
+	var poll <-chan time.Time
+	if n.gone {
+		fetch = func() {}
+	} else {
+		tick := time.NewTicker(shelvedPoll)
+		defer tick.Stop()
+		poll = tick.C
+	}
 	fetch()
 	paint()
 
-	tick := time.NewTicker(shelvedPoll)
-	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return 0, ctx.Err()
 		case <-winch:
+			n.keepScreen = false
 			fetch()
 			paint()
 		case data, ok := <-in.next():
@@ -304,7 +399,7 @@ func waitShelved(
 				return choice, nil
 			}
 			paint()
-		case <-tick.C:
+		case <-poll:
 			state, found, err := sessionState(ctx, opts, id)
 			switch {
 			case err != nil:
