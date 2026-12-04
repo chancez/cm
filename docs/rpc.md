@@ -427,6 +427,37 @@ Two things drop them, because a client either comes back or does not:
 Both detach from outside the attachment's own loop, which may be blocked sending to the dead stream until
 the connection fails. That loop leaves without sending anything once it wakes.
 
+### A changed login on the host
+
+A process keeps the supplementary groups of the login that started it, and only root can change them.
+Everything cm runs on a host descends from one sshd login: a session from the server, the server from the
+`cm server proxy --start` that started it, the proxy from cm's master. So `usermod -aG docker` reaches
+nothing cm runs. Observed on chancez-dev (Ubuntu 24.04): a fresh ssh had groups `27 988 1001`, while the
+server, stopped and restarted after the change, came back 0.55s later through the old master with
+`27 1001`, as did every shim.
+
+`cm server restart --remote HOST` closes this machine's masters to the host (`ssh -O exit`: the plain one
+and the one keyed for this shell's agent), runs `cm server restart` on the host over `ControlPath=none`, and
+prints the `stale-login` findings that remain. Masters go first, so a reconnecting client or a one-shot
+command cannot start the replacement through the old login. Measured with a sandboxed server started under
+`setpriv --groups=27,1001`: the replacement had `27 988 1001`, and the session it inherited was reported.
+Attached clients reconnect as for any restart, and their holds open a fresh master.
+
+`cm doctor` reports `stale-login` for the server and for each running shell whose groups differ from the
+group database, which is what initgroups gives a fresh login. Linux only, from `/proc`. A running shell
+cannot be fixed: `cm shelve` then `cm restore` replaces a persisted session's shell with one from the
+current server, measured to carry the new group; any other session has to be replaced by hand.
+
+Not reached:
+
+- A master keyed for another shell's `SSH_AUTH_SOCK` or ssh config, which this shell cannot name. It only
+  matters if it starts a server, which it does on its first dial when none is running.
+- `systemd-run --user` was considered for starting the server outside any ssh login, and rejected: the user
+  manager on chancez-dev had started at 21:51 with `27 1001` and keeps its groups until every login ends,
+  which cm's own master prevents.
+- A group granted by PAM at login (`pam_group`) is not in the database, so a process holding one is reported
+  as having an extra group.
+
 ### Ports go the other way, on the shared connection
 
 `local_forwards` under `[remote.hosts.NAME]`, and
