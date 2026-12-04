@@ -715,6 +715,10 @@ var remoteCapable = map[string]bool{
 	// session is there, which is the whole point of --remote rather than a limitation of it.
 	"attach": true,
 	"tui":    true,
+	// Not an RPC but ssh's own forwarding, on this machine's shared connection to the host, which is its first
+	// argument. Here rather than in machineLocal because a --remote naming that same host is allowed: a window
+	// pointed at the host with CM_REMOTE is exactly where somebody types it.
+	"forward": true,
 }
 
 // remotePending lists the commands that will work against a remote but do not yet.

@@ -150,6 +150,7 @@ provides no windows, tabs, or splits: your terminal emulator already does that.`
 		newRestoreCommand(g),
 		newServerCommand(g),
 		newSendCommand(g),
+		newForwardCommand(g),
 		newRunCommand(g),
 		newHistoryCommand(g),
 		newInfoCommand(g),
