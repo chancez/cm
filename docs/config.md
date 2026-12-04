@@ -710,6 +710,10 @@ local_name = "laptop"
 address = "ssh://me@server.lan/home/me/.local/bin/cm"
 ssh_command = "kitten ssh"
 connection_persist = "10m"
+
+[remote.hosts.dev]
+address = "ssh://chancez-dev"
+local_forwards = ["3000", "5433:db.internal:5432"]
 ```
 
 Names a remote, so `--remote server` means it and `server:@a7k2m9x4` names a session on it. Every key
@@ -724,6 +728,20 @@ One hosts list can be shared by every machine, in `cm.toml`: the entry named aft
 one command line works from every host. `local_name` is the one thing that differs, so it belongs in a
 `conf.d` file, and needs none where the short hostname already is the name. `cm config` prints every host
 as resolved and fails on one that is not usable, rather than the command that first names it failing.
+
+`local_forwards` are ports on the host made reachable on this machine's localhost while a client to it is
+attached from here, as `ssh -L` would: `"3000"` is port 3000 on the host itself, `"5433:db.internal:5432"`
+is `db.internal:5432` as the host resolves it, at localhost:5433 here. They live on cm's shared connection
+to the host, so they last while any window to it is open and for `connection_persist` after the last one
+closes; `0` there leaves them nowhere to live, and none are set up. A port already in use here costs that
+forward, logged to the client log, and never the attachment. Per host only, since a port binds once per
+machine. `cm forward HOST PORT` adds one at runtime and `cm forward --cancel HOST PORT` removes it. See
+"Ports go the other way" in [rpc.md](rpc.md).
+
+`LocalForward` in `~/.ssh/config` also applies to cm's connections, but is clean only while attachments
+share one connection. With the agent forwarded or a `[[remote.forward]]` configured, each attachment
+takes a connection of its own, so a fixed `LocalForward` binds for the first window only and goes when it
+closes. `local_forwards` does not have that problem.
 
 Listing hosts is not a default remote either: nothing goes to one unless a command names it.
 

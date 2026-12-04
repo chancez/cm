@@ -105,6 +105,20 @@ Completion offers each configured host as `server:` after the local sessions, an
 host's server for its sessions, within the five seconds any remote completion gets. A host that does not
 answer completes nothing rather than holding the prompt.
 
+#### Ports on another host
+
+```
+cm forward dev 3000                    # dev's localhost:3000 at localhost:3000 here
+cm forward dev 5433:db.internal:5432
+cm forward --cancel dev 3000
+```
+
+`ssh -L` on cm's shared connection to the host, for a port found while working; ports a host always needs
+go in its `local_forwards` (docs/config.md). Run here, not in the remote session: the listener is on this
+machine. A forward lasts while any client to the host is attached from here, and for
+`connection_persist` after the last one detaches, so with nothing attached it lasts only that long. A port
+already in use here fails the command, and the others given with it are still set up.
+
 ## Attaching with a command
 
 `cm attach NAME -- CMD` runs CMD only when the attach creates the session, which includes starting afresh

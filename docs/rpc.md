@@ -427,6 +427,54 @@ Two things drop them, because a client either comes back or does not:
 Both detach from outside the attachment's own loop, which may be blocked sending to the dead stream until
 the connection fails. That loop leaves without sending anything once it wakes.
 
+### Ports go the other way, on the shared connection
+
+`local_forwards` under `[remote.hosts.NAME]`, and
+`cm forward HOST PORT` at runtime, make a port on the host reachable on this machine's localhost, `ssh -L`:
+a dev server on chancez-dev:3000 at localhost:3000. The opposite of a socket forward in both respects that
+shaped the design. The listener is here and the person using it is here, so nothing follows a driver and
+the server never hears of it. And a port binds once per machine, so it cannot be per attachment: a `-L` on
+each attachment's connection binds for the first window, fails quietly for the rest, and goes when the
+first window closes while the others are open.
+
+So forwards live on the plain shared master, the one `cm ls --remote` uses, and every attachment holds it:
+
+- An attachment's own connection is keyed or dedicated whenever the agent or a `[[remote.forward]]` socket
+  is forwarded, so it may never touch that master, which would then expire `ControlPersist` after the last
+  short command with windows still open. After each dial the client runs three things in order. `ssh ...
+  -- true` with `ControlMaster=auto` opens the master if none is open. `ssh -O forward -L` asks it for each
+  forward, one per command, since a refused one stops the command there. And `ssh -o ControlMaster=no ...
+  -- cat`, whose stdin is a pipe only the client holds, keeps a session on the master until the client
+  exits. Redone after every dial, because a master ends with the link.
+- The opener carries no forwards, because it races: six started together against one host and five ran
+  unshared, `ControlSocket ... already exists, disabling multiplexing`. Unshared, `true` exits and costs
+  nothing; a loser carrying `-L` would hold the ports on a connection that ends with its own window. `-O`
+  never connects on its own, and a holder never becomes the master.
+- `-N` cannot hold a master. Through one, OpenSSH 10.5 ignores it and opens a login shell, and as the
+  command that opens the master it returns once the master is backgrounded.
+- Every ssh cm runs to a remote, the proxy included, is in a session of its own (`Setsid`). A master stays
+  in the session of the ssh that forked it, which is the window's when cm runs in one, and closing that
+  window hangs it up. Measured both ways: with the master opened by a window's attachment, closing it made
+  the second window's holder exit 255 at the same moment; with it opened by `cm --remote dev list` in a
+  shell window, it was gone 4s after that window closed, with the other window still attached.
+- A port already taken here costs that forward and nothing else. `-O forward` exits 255 with "Port
+  forwarding failed"; an attachment logs it to the client log, `cm forward` reports it. A forward the
+  master already has succeeds, which is what lets every window ask for the same list.
+
+Measured with two windows attached to chancez-dev, each on a dedicated connection carrying a
+`[[remote.forward]]` socket: the port answered 78s after the first window closed, and stopped within
+`ControlPersist` of the last one closing. A holder costs 2.9 MB here for its ssh and 1.7 MB there for its
+`cat`; the sshd connection process belongs to the master and is shared. A forwarded TCP connection that is
+still open is a channel too, so it also keeps the master past the last window.
+
+No master outlives `ControlPersist` for a forward's sake, `cm forward` included. cm cannot tell whether a
+forward is in use, and a master kept for one is an ssh process and a listening port that outlive every
+window, which nobody remembers opening. So `cm forward` run with nothing attached lasts `ControlPersist`.
+
+`LocalForward` in `~/.ssh/config` already applies to cm's connections, and is clean only while attachments
+share one master. With the agent keyed or a `[[remote.forward]]` configured, each attachment takes its own
+connection, so a fixed `LocalForward` binds for the first window only and goes with it.
+
 ### Why there is no gRPC implementation yet
 
 Attempted, and stopped at a real obstacle rather than a matter of effort. `protoc-gen-go-grpc` generates

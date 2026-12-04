@@ -1041,6 +1041,31 @@ feature, and the cm side is one sequence.
 Already done, and the practical half of this: `cm list` shows the session title in its own column, which is
 what a person actually recognizes a window by.
 
+**Forward the ports a remote session listens on, without being asked.** What VS Code Remote does: a dev
+server starts on the host and its port appears on the laptop. cm has the mechanism, `-O forward` on the
+shared connection (see "Ports go the other way" in [rpc.md](rpc.md)); what is missing is noticing. Costs, in
+order of size:
+
+- Finding listeners per session, on the far server. Linux has `/proc/net/tcp` and `tcp6` for the sockets and
+  `/proc/<pid>/fd` to tie each inode to a process in a session's tree, a scan proportional to every process
+  there, polled, since nothing notifies. darwin has no `/proc` and needs libproc. A host-wide scan is cheaper
+  and forwards other users' and other sessions' ports.
+- Telling the client, which is the only one that can forward: a new server-to-client event on the attach
+  stream, and a proto change. And only the clients on other hosts, from one machine each, or two laptops
+  bind the same port for one session.
+- Policy. Every listener includes debuggers, admin ports, and anything bound to loopback on purpose because
+  it is unauthenticated, so this would be an allowlist, a prompt, or a port range, and each is a setting.
+
+Cheaper and weaker: scan a session's output for `http://localhost:NNNN`, which is VS Code's other signal.
+That needs no far-side scan and no proto change for the client that sees the output, and misses everything
+that does not print a URL. Neither until `cm forward` has shown how often a port is wanted that
+`local_forwards` did not already cover.
+
+**`cm forward` from inside a remote session.** The port is found in a shell on the host, and that is where
+the command gets typed, but `cm forward` has to run on the laptop, whose ssh master holds the forward. A cm
+on the host would ask its server, which would ask the driving client, the same new server-to-client event as
+above with a reply. Today it is run from a local shell.
+
 ## Persistence and history
 
 **Searching history.** `cm grep` runs an external grep over every session's contents, which covers a person
